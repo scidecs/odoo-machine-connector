@@ -140,7 +140,7 @@
                         <group string="Connection">
                             <field name="protocol"/>
                             <field name="host" placeholder="192.168.1.20" invisible="protocol not in ('modbus_tcp', 's7', 'mqtt')" required="protocol in ('modbus_tcp', 's7', 'mqtt')"/>
-                            <field name="port" options="{'format': false}" invisible="protocol not in ('modbus_tcp', 's7', 'mqtt')"/>
+                            <field name="port" options="{'enable_formatting': false}" invisible="protocol not in ('modbus_tcp', 's7', 'mqtt')"/>
                             <field name="rack" invisible="protocol != 's7'"/>
                             <field name="slot" invisible="protocol != 's7'"/>
                             <field name="mqtt_tls" invisible="protocol != 'mqtt'"/>
@@ -174,7 +174,7 @@
                         Without encryption, the password travels through the factory network in plain text.
                     </p>
                     <p class="text-muted" invisible="protocol not in ('opcua', 'mqtt') or not username">
-                        The password stays on the factory PC. Save it there with: python machine_program.py password <field name="id" nolabel="1" class="oe_inline" options="{'format': false}"/>
+                        The password stays on the factory PC. Save it there with: python machine_program.py password <field name="id" nolabel="1" class="oe_inline" options="{'enable_formatting': false}"/>
                     </p>
                 </sheet>
             </form>

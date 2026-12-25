@@ -605,7 +605,8 @@ class TestMqttMosquitto(MqttCases, unittest.TestCase):
             users.chmod(0o644)
             folder.chmod(0o755)
         (folder / "broker.conf").write_text("listener %d 127.0.0.1\nallow_anonymous false\npassword_file %s\n%s" % (port, users, self.more))
-        run = subprocess.Popen(["mosquitto", "-c", str(folder / "broker.conf")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(folder / "broker.log", "ab") as log:
+            run = subprocess.Popen(["mosquitto", "-c", str(folder / "broker.conf")], stdout=log, stderr=log)
 
         def ready():
             try:
@@ -613,7 +614,7 @@ class TestMqttMosquitto(MqttCases, unittest.TestCase):
                 return True
             except OSError:
                 return False
-        self.assertTrue(until(ready))
+        self.assertTrue(until(ready), (folder / "broker.log").read_text())
 
         def stop():
             run.terminate()
