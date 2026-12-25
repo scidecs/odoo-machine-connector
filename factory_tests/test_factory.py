@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
-"""Tests of the factory program against independent servers: pymodbus, asyncua and a small stand-in for Odoo.
+"""Tests of the factory program against independent servers: pymodbus, asyncua, Snap7, the MQTT
+brokers amqtt and Mosquitto, and a small stand-in for Odoo.
 
-    pip install asyncua pymodbus pyserial && python -m unittest discover -s factory_tests -v
+    pip install asyncua pymodbus pyserial paho-mqtt amqtt "python-snap7==2.0.2" && python -m unittest discover -s factory_tests -v
 """
 import asyncio
 import http.server
 import json
 import logging
 import pathlib
+import shutil
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -17,6 +20,7 @@ import time
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT / "scidecs_machine_connector" / "factory"))
 import addressing  # noqa: E402
 import drivers  # noqa: E402
@@ -66,6 +70,33 @@ class TestAddressing(unittest.TestCase):
         for text in ("", None, "0", "40000", "50001", "465537", "holding:70000", "abc:1", "00001.2", "40001.16", "holding", "-1", "4 0 0"):
             with self.assertRaises(ValueError, msg=repr(text)):
                 addressing.parse(text)
+
+    def test_s7_addresses(self):
+        for text, want in {"DB10.DBW4": (0x84, 10, 4, None, "W"), "db1.dbx0.3": (0x84, 1, 0, 3, "X"), "%DB2.DBD8": (0x84, 2, 8, None, "D"),
+                           "M10.2": (0x83, 0, 10, 2, "X"), "MW 20": (0x83, 0, 20, None, "W"), "I0.0": (0x81, 0, 0, 0, "X"), "E0.7": (0x81, 0, 0, 7, "X"),
+                           "AW64": (0x82, 0, 64, None, "W"), "QB1": (0x82, 0, 1, None, "B")}.items():
+            self.assertEqual(addressing.parse_s7(text), want, text)
+        for text in ("", None, "DB10", "DB10.DBX0", "DB10.DBX0.8", "DB10.DBW4.1", "DB0.DBW0", "M10", "40001", "DB1.DBW", "DB70000.DBW0", "X1.0", "MW99999"):
+            with self.assertRaises(ValueError, msg=repr(text)):
+                addressing.parse_s7(text)
+        self.assertEqual(addressing.s7_code("W", "auto"), (2, "h"))
+        self.assertEqual(addressing.s7_code("B", "float64"), (8, "d"))
+        for letter, kind in (("D", "auto"), ("W", "float32"), ("D", "int16"), ("D", "float64")):
+            with self.assertRaises(ValueError):
+                addressing.s7_code(letter, kind)
+
+    def test_mqtt_addresses(self):
+        self.assertEqual(addressing.parse_mqtt(" plant/line 1/speed "), ("plant/line 1/speed", ""))
+        self.assertEqual(addressing.parse_mqtt("plant/state#motor.speed"), ("plant/state", "motor.speed"))
+        for text in ("", None, "#", "plant/#", "plant/+/speed", "plant#", "plant/#x"):
+            with self.assertRaises(ValueError, msg=repr(text)):
+                addressing.parse_mqtt(text)
+        data = {"motor": {"speed": 5}, "a.b": {"c": 1}, "list": [1, {"x": 2}], "0": 7}
+        for place, want in {"motor.speed": 5, "a.b.c": 1, "list.0": 1, "list.1.x": 2, "0": 7, "": data}.items():
+            self.assertEqual(addressing.pick(data, place), want)
+        for place in ("motor.none", "none", "list.9", "list.x", "motor.speed.more"):
+            with self.assertRaises(KeyError, msg=place):
+                addressing.pick(data, place)
 
     def test_numbers(self):
         words = list(struct.unpack(">2H", struct.pack(">f", 21.5)))
@@ -139,7 +170,7 @@ class TestModbusTcp(unittest.TestCase):
     def test_reader_cannot_write(self):
         self.assertEqual(sorted(addressing.AREAS.values()), [1, 2, 3, 4], "only the four Modbus read functions")
         text = (ROOT / "scidecs_machine_connector/factory/drivers.py").read_text()
-        for word in ("write_value", "write_attribute", "set_value", "call_method", "WriteValue"):
+        for word in ("write_value", "write_attribute", "set_value", "call_method", "WriteValue", ".publish", "will_set"):
             self.assertNotIn(word, text)
 
 
@@ -328,6 +359,317 @@ class TestOpcUa(unittest.TestCase):
     def test_no_server(self):
         with self.assertRaises(drivers.DriverError):
             self.driver(endpoint="opc.tcp://127.0.0.1:%d/" % free_port()).read(self.signals)
+
+
+class TestS7(unittest.TestCase):
+    """Against the original Snap7 server, a C library that has nothing in common with our own reader."""
+
+    @classmethod
+    def setUpClass(cls):
+        import ctypes
+        import snap7
+        cls.port, cls.server = free_port(), snap7.server.Server(log=False)
+        cls.memory = {(kind, number): (ctypes.c_ubyte * 600)() for kind, number in (("DB", 1), ("DB", 10), ("MK", 0), ("PE", 0), ("PA", 0))}
+        from snap7.type import SrvArea
+        for (kind, number), area in cls.memory.items():
+            cls.server.register_area(getattr(SrvArea, kind), number, area)
+        cls.server.start(cls.port)
+
+        def put(kind, number, start, data):
+            for i, byte in enumerate(data):
+                cls.memory[kind, number][start + i] = byte
+        cls.put = staticmethod(put)
+        put("DB", 10, 0, struct.pack(">BBhfiqd", 0b1001, 200, -5, 72.25, 1234567, -9876543210, 0.125))
+        put("DB", 10, 400, struct.pack(">100h", *range(100)))
+        put("MK", 0, 20, struct.pack(">H", 60000))
+        put("PE", 0, 0, b"\x02")
+        put("PA", 0, 64, struct.pack(">h", 27648))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.stop()
+        cls.server.destroy()
+
+    def driver(self, **more):
+        d = drivers.make(dict({"id": 1, "protocol": "s7", "host": "127.0.0.1", "port": self.port, "rack": 0, "slot": 1, "timeout": 2}, **more), ".")
+        self.addCleanup(d.close)
+        return d
+
+    def test_every_area_and_type(self):
+        rows = [("DB10.DBX0.0", "auto", 1), ("DB10.DBX0.1", "auto", 0), ("DB10.DBX0.3", "bool", 1), ("DB10.DBB1", "auto", 200), ("DB10.DBW2", "auto", -5),
+                ("DB10.DBW2", "uint16", 65531), ("DB10.DBD4", "float32", 72.25), ("DB10.DBD8", "int32", 1234567), ("DB10.DBB12", "int64", -9876543210),
+                ("DB10.DBB20", "float64", 0.125), ("MW20", "uint16", 60000), ("M20.7", "auto", 1), ("I0.1", "auto", 1), ("E0.0", "auto", 0), ("QW64", "auto", 27648)]
+        values = self.driver().read([{"id": i, "address": a, "type": t} for i, (a, t, _v) in enumerate(rows)])
+        self.assertEqual(values, {i: float(v) for i, (_a, _t, v) in enumerate(rows)})
+
+    def test_more_signals_than_fit_in_one_question(self):
+        together = [{"id": i, "address": "DB10.DBW%d" % (400 + 2 * i), "type": "auto"} for i in range(100)]
+        self.assertEqual(self.driver().read(together), {i: float(i) for i in range(100)})
+        apart = [{"id": i, "address": "DB10.DBB%d" % (401 + 4 * i), "type": "auto"} for i in range(50)]
+        self.assertEqual(self.driver().read(apart), {i: float(2 * i) for i in range(50)})
+        for size in (112, 240):
+            d = self.driver()
+            d.open()
+            d.size = size
+            self.assertEqual(d.read(together + [dict(s, id=s["id"] + 1000) for s in apart]),
+                             {**{i: float(i) for i in range(100)}, **{i + 1000: float(2 * i) for i in range(50)}}, size)
+
+    def test_one_wrong_address_does_not_hide_the_others(self):
+        values = self.driver().read([
+            {"id": 1, "address": "DB10.DBW596", "type": "auto"}, {"id": 2, "address": "DB10.DBW598", "type": "auto"}, {"id": 3, "address": "DB10.DBW600", "type": "auto"},
+            {"id": 4, "address": "DB99.DBW0", "type": "auto"}, {"id": 5, "address": "nonsense", "type": "auto"}, {"id": 6, "address": "DB10.DBD4", "type": "auto"}])
+        self.assertEqual((values[1], values[2]), (98.0, 99.0))
+        for i in (3, 4, 5, 6):
+            self.assertIsInstance(values[i], drivers.DriverError, i)
+        self.assertIn("nothing at this address", str(values[3]))
+        self.assertIn("data block", str(values[4]))
+        self.assertIn("number format", str(values[6]))
+
+    def test_our_values_match_the_snap7_client(self):
+        import random
+        import snap7
+        client = snap7.client.Client()
+        client.connect("127.0.0.1", 0, 1, self.port)
+        self.addCleanup(client.destroy)
+        random.seed(7)
+        self.put("DB", 1, 0, bytes(random.randrange(256) for _ in range(600)))
+        raw = bytes(client.db_read(1, 0, 600))
+        signals = [{"id": i, "address": "DB1.DB%s%d" % ("W" if i % 2 else "D", random.randrange(596)), "type": "uint16" if i % 2 else "uint32"} for i in range(300)]
+        values = self.driver().read(signals)
+        for s in signals:
+            start = int(s["address"][7:])
+            self.assertEqual(values[s["id"]], int.from_bytes(raw[start:start + (2 if s["type"] == "uint16" else 4)], "big"), s["address"])
+
+    def test_no_device_and_rubbish(self):
+        one = [{"id": 1, "address": "M0.0", "type": "auto"}]
+        with self.assertRaises(drivers.DriverError):
+            self.driver(port=free_port()).read(one)
+        accept = bytes([3, 0, 0, 11, 6, 0xD0, 0, 1, 0, 1, 0])
+
+        def header(error, parameters=b"", data=b"", number=1):
+            body = struct.pack(">BBHHHHBB", 0x32, 3, 0, number, len(parameters), len(data), error, 4) + parameters + data
+            return struct.pack(">BBH", 3, 0, len(body) + 7) + b"\x02\xf0\x80" + body
+        hello = header(0, struct.pack(">BBHHH", 0xF0, 0, 1, 1, 240))
+        for replies, text in (([b"HTTP/1.1 400 Bad\r\n\r\n"], "valid S7"), ([b""], "rack and slot"), ([bytes([3, 0, 0, 7, 2, 0x80, 0])], "rack and slot"),
+                              ([accept, header(0)], "valid S7"), ([accept, hello, header(0x81, number=2)], "PUT/GET"),
+                              ([accept, hello, header(0, b"\x04\x01", b"\xff\x04", 2)], "valid S7"),
+                              ([accept, hello, header(0, b"\x04\x01", b"\xff\x04\x00\x20abcd", 2)], "valid S7")):
+            server = socket.create_server(("127.0.0.1", 0))
+
+            def work(server=server, replies=replies):
+                client, _ = server.accept()
+                with client:
+                    for reply in replies:
+                        client.recv(500)
+                        client.sendall(reply)
+                    time.sleep(0.2)
+            threading.Thread(target=work, daemon=True).start()
+            with self.assertRaisesRegex(drivers.DriverError, text):
+                self.driver(port=server.getsockname()[1], timeout=0.6).read(one)
+            server.close()
+
+    def test_connects_again(self):
+        d, one = self.driver(), [{"id": 1, "address": "MW20", "type": "uint16"}]
+        self.assertEqual(d.read(one), {1: 60000.0})
+        d.sock.shutdown(socket.SHUT_RDWR)
+        with self.assertRaises(drivers.DriverError):
+            d.read(one)
+        self.assertEqual(d.read(one), {1: 60000.0})
+
+    def test_reader_has_no_write_function(self):
+        asked, d = [], self.driver()
+        d.open()
+        send = d._send
+        d._send = lambda data: (asked.append(data), send(data))
+        d.read([{"id": 1, "address": "MW20", "type": "auto"}, {"id": 2, "address": "DB99.DBW0", "type": "auto"}])
+        self.assertTrue(asked)
+        for data in asked:
+            self.assertEqual((data[4], data[13]), (1, 4), "every question is the read function")
+
+
+class MqttCases:
+    """The same tests for every broker. ``start`` runs one with a user odoo and the password right."""
+
+    def start(self, port, folder):
+        raise NotImplementedError
+
+    def setUp(self):
+        self.port, self.folder = free_port(), pathlib.Path(tempfile.mkdtemp())
+        self.stop = self.start(self.port, self.folder)
+        self.addCleanup(lambda: self.stop())
+        (self.folder / "passwords.json").write_text(json.dumps({"7": "right"}))
+        self.machine = self.sender()
+
+    def sender(self):
+        import paho.mqtt.client as paho
+        client = paho.Client(paho.CallbackAPIVersion.VERSION2)
+        client.username_pw_set("odoo", "right")
+        client.connect("127.0.0.1", self.port)
+        client.loop_start()
+        self.addCleanup(client.loop_stop)
+        self.assertTrue(until(client.is_connected))
+        return client
+
+    def send(self, topic, text, retain=False):
+        self.machine.publish(topic, text, qos=1, retain=retain).wait_for_publish(5)
+
+    def driver(self, **more):
+        d = drivers.make(dict({"id": 7, "protocol": "mqtt", "host": "127.0.0.1", "port": self.port, "username": "odoo", "timeout": 3, "silence": 600}, **more), self.folder)
+        self.addCleanup(d.close)
+        return d
+
+    def test_values(self):
+        for topic, text in {"plant/speed": "21.5", "plant/run": "ON", "plant/off": "false", "plant/name": "Mango", "plant/nan": "NaN", "plant/raw": b"\xff\xfe",
+                            "plant/state": json.dumps({"motor": {"speed": 1450, "on": True}, "list": [3, 4], "note": "x"})}.items():
+            self.send(topic, text, retain=True)
+        rows = {"plant/speed": 21.5, "plant/run": 1, "plant/off": 0, "plant/state#motor.speed": 1450, "plant/state#motor.on": 1, "plant/state#list.1": 4,
+                "plant/name": "isn't a number", "plant/nan": "isn't a number", "plant/raw": "isn't a number", "plant/state": "Add # and the name", "plant/state#none": "no value named",
+                "plant/state#note": "isn't a number", "plant/silent": "No message", "plant/#": "without"}
+        values = self.driver().read([{"id": a, "address": a} for a in rows])
+        for address, want in rows.items():
+            if isinstance(want, str):
+                self.assertIsInstance(values[address], drivers.DriverError, address)
+                self.assertIn(want, str(values[address]))
+            else:
+                self.assertEqual(values[address], want, address)
+
+    def test_new_values_and_silence(self):
+        d, one = self.driver(silence=1), [{"id": 1, "address": "plant/count"}]
+        d.read(one)
+        self.send("plant/count", "5")
+        self.assertTrue(until(lambda: d.read(one)[1] == 5))
+        self.send("plant/count", "6")
+        self.assertTrue(until(lambda: d.read(one)[1] == 6))
+        self.assertTrue(until(lambda: "No new message" in str(d.read(one)[1]), 5), "an old value must not look like a new one")
+
+    def test_wrong_password_and_no_broker(self):
+        (self.folder / "passwords.json").write_text(json.dumps({"7": "wrong"}))
+        with self.assertRaisesRegex(drivers.DriverError, "password"):
+            self.driver().read([{"id": 1, "address": "plant/x"}])
+        with self.assertRaisesRegex(drivers.DriverError, "No connection"):
+            self.driver(port=free_port()).read([{"id": 1, "address": "plant/x"}])
+
+    def test_find(self):
+        self.send("plant/line1/state", json.dumps({"speed": 12, "on": False, "name": "A"}), retain=True)
+        self.send("other/speed", "9", retain=True)
+        found = {f["address"]: f for f in self.driver(base="plant").find(seconds=1)}
+        self.assertEqual(sorted(found), ["plant/line1/state#on", "plant/line1/state#speed"])
+        self.assertEqual((found["plant/line1/state#speed"]["path"], found["plant/line1/state#on"]["type"]), ("plant / line1 / state / speed", "On/off"))
+        self.assertIn("other/speed", [f["address"] for f in self.driver().find(seconds=1)])
+
+    def test_broker_restarts(self):
+        one = [{"id": 1, "address": "plant/speed"}]
+        self.send("plant/speed", "3", retain=True)
+        d = self.driver()
+        self.assertEqual(d.read(one)[1], 3)
+        self.stop()
+
+        def lost():
+            try:
+                d.read(one)
+            except drivers.DriverError:
+                return True
+        self.assertTrue(until(lost), "a lost broker must not look like a machine that kept its state")
+        self.stop = self.start(self.port, self.folder)
+        self.machine = self.sender()
+        self.send("plant/speed", "4", retain=True)
+
+        def back():
+            try:
+                return d.read(one)[1] == 4
+            except drivers.DriverError:
+                return False
+        self.assertTrue(until(back, 40))
+
+
+class TestMqttAmqtt(MqttCases, unittest.TestCase):
+    def start(self, port, folder):
+        from amqtt.broker import Broker
+
+        async def start():
+            broker = Broker({"listeners": {"default": {"type": "tcp", "bind": "127.0.0.1:%d" % port}},
+                             "plugins": {"broker_user.OnlyOdoo": {}}})
+            await broker.start()
+            return broker
+        return Background(start, lambda b: b.shutdown()).stop
+
+
+@unittest.skipUnless(shutil.which("mosquitto"), "Mosquitto is not installed")
+class TestMqttMosquitto(MqttCases, unittest.TestCase):
+    more = ""
+
+    def start(self, port, folder):
+        users = folder / "users"
+        if not users.exists():
+            subprocess.run(["mosquitto_passwd", "-b", "-c", str(users), "odoo", "right"], check=True, capture_output=True)
+            users.chmod(0o644)
+            folder.chmod(0o755)
+        (folder / "broker.conf").write_text("listener %d 127.0.0.1\nallow_anonymous false\npassword_file %s\n%s" % (port, users, self.more))
+        run = subprocess.Popen(["mosquitto", "-c", str(folder / "broker.conf")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def ready():
+            try:
+                socket.create_connection(("127.0.0.1", port), 0.2).close()
+                return True
+            except OSError:
+                return False
+        self.assertTrue(until(ready))
+
+        def stop():
+            run.terminate()
+            run.wait(10)
+        return stop
+
+    def test_topic_that_is_not_allowed(self):
+        self.stop()
+        (self.folder / "rules").write_text("user odoo\ntopic readwrite plant/#\n")
+        (self.folder / "rules").chmod(0o644)
+        self.more = "acl_file %s\n" % (self.folder / "rules")
+        self.stop = self.start(self.port, self.folder)
+        self.machine = self.sender()
+        self.send("plant/ok", "1", retain=True)
+        values = self.driver().read([{"id": 1, "address": "plant/ok"}, {"id": 2, "address": "secret/x"}])
+        self.assertEqual(values[1], 1)
+        self.assertIsInstance(values[2], drivers.DriverError)
+
+    def test_encrypted(self):
+        import datetime
+        import ipaddress
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        self.stop()
+        now, keys = datetime.datetime.now(datetime.timezone.utc), {}
+
+        def certificate(name, issuer=None):
+            keys[name] = ec.generate_private_key(ec.SECP256R1())
+            title = lambda n: x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, n)])  # noqa: E731
+            made = (x509.CertificateBuilder().subject_name(title(name)).issuer_name(title(issuer or name)).public_key(keys[name].public_key())
+                    .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=9))
+                    .add_extension(x509.BasicConstraints(ca=not issuer, path_length=None), critical=True)
+                    .add_extension(x509.SubjectKeyIdentifier.from_public_key(keys[name].public_key()), critical=False)
+                    .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(keys[issuer or name].public_key()), critical=False))
+            if issuer:
+                made = made.add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), critical=False)
+            else:
+                made = made.add_extension(x509.KeyUsage(False, False, False, False, False, True, True, False, False), critical=True)
+            (self.folder / (name + ".pem")).write_bytes(made.sign(keys[issuer or name], hashes.SHA256()).public_bytes(serialization.Encoding.PEM))
+            (self.folder / (name + ".key")).write_bytes(keys[name].private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        certificate("ca")
+        certificate("broker", "ca")
+        secure = free_port()
+        self.more = "listener %d 127.0.0.1\ncertfile %s\nkeyfile %s\n" % (secure, self.folder / "broker.pem", self.folder / "broker.key")
+        self.stop = self.start(self.port, self.folder)
+        self.machine = self.sender()
+        self.send("plant/speed", "8", retain=True)
+        one = [{"id": 1, "address": "plant/speed"}]
+        with self.assertRaisesRegex(drivers.DriverError, "isn't trusted"):
+            self.driver(port=secure, tls=True).read(one)
+        shutil.copy(self.folder / "ca.pem", self.folder / "broker_ca.pem")
+        self.assertEqual(self.driver(port=secure, tls=True).read(one)[1], 8)
+        with self.assertRaises(drivers.DriverError):
+            self.driver(tls=True).read(one)
 
 
 class FakeOdoo:

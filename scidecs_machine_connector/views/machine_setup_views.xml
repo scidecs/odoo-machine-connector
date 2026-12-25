@@ -120,7 +120,7 @@
         <field name="arch" type="xml">
             <form>
                 <header>
-                    <button name="action_find" type="object" string="Get Signal List" class="btn-primary" invisible="protocol != 'opcua' or not id"/>
+                    <button name="action_find" type="object" string="Get Signal List" class="btn-primary" invisible="protocol not in ('opcua', 'mqtt') or not id"/>
                     <button name="action_found" type="object" string="Choose Signals" invisible="not found_ids"/>
                     <field name="status" widget="statusbar"/>
                 </header>
@@ -133,13 +133,17 @@
                     </div>
                     <widget name="web_ribbon" title="Archived" bg_color="text-bg-danger" invisible="active"/>
                     <div class="alert alert-danger" role="alert" invisible="not error"><field name="error" nolabel="1"/></div>
+                    <div class="alert alert-warning" role="alert" invisible="not program_note"><field name="program_note" nolabel="1"/></div>
                     <div class="alert alert-info" role="status" invisible="not find_note"><field name="find_note" nolabel="1"/></div>
                     <div class="oe_title"><label for="name"/><h1><field name="name" placeholder="Line 1 PLC"/></h1></div>
                     <group>
                         <group string="Connection">
                             <field name="protocol"/>
-                            <field name="host" placeholder="192.168.1.20" invisible="protocol != 'modbus_tcp'" required="protocol == 'modbus_tcp'"/>
-                            <field name="port" options="{'format': false}" invisible="protocol != 'modbus_tcp'"/>
+                            <field name="host" placeholder="192.168.1.20" invisible="protocol not in ('modbus_tcp', 's7', 'mqtt')" required="protocol in ('modbus_tcp', 's7', 'mqtt')"/>
+                            <field name="port" options="{'format': false}" invisible="protocol not in ('modbus_tcp', 's7', 'mqtt')"/>
+                            <field name="rack" invisible="protocol != 's7'"/>
+                            <field name="slot" invisible="protocol != 's7'"/>
+                            <field name="mqtt_tls" invisible="protocol != 'mqtt'"/>
                             <field name="serial_port" placeholder="COM3" invisible="protocol != 'modbus_rtu'" required="protocol == 'modbus_rtu'"/>
                             <field name="baudrate" invisible="protocol != 'modbus_rtu'"/>
                             <field name="parity" invisible="protocol != 'modbus_rtu'"/>
@@ -147,7 +151,8 @@
                             <field name="unit" invisible="protocol not in ('modbus_tcp', 'modbus_rtu')"/>
                             <field name="endpoint" placeholder="opc.tcp://192.168.1.30:4840" invisible="protocol != 'opcua'" required="protocol == 'opcua'"/>
                             <field name="security" invisible="protocol != 'opcua'"/>
-                            <field name="username" placeholder="Empty for anonymous" invisible="protocol != 'opcua'"/>
+                            <field name="username" placeholder="Empty for anonymous" invisible="protocol not in ('opcua', 'mqtt')"/>
+                            <field name="mqtt_base" placeholder="plant/line1" invisible="protocol != 'mqtt'"/>
                             <field name="driver" placeholder="weigh_scale" invisible="protocol != 'other'" required="protocol == 'other'"/>
                             <field name="options" placeholder="host = 192.168.1.40" invisible="protocol != 'other'"/>
                         </group>
@@ -155,12 +160,20 @@
                             <field name="gateway_id"/>
                             <field name="poll_seconds"/>
                             <field name="timeout_seconds"/>
+                            <field name="mqtt_silence" invisible="protocol != 'mqtt'"/>
                             <field name="low_word_first" invisible="protocol not in ('modbus_tcp', 'modbus_rtu')"/>
                             <field name="swap_bytes" invisible="protocol not in ('modbus_tcp', 'modbus_rtu')"/>
                             <field name="last_ok"/>
                         </group>
                     </group>
-                    <p class="text-muted" invisible="protocol != 'opcua' or not username">
+                    <p class="text-muted" invisible="protocol != 's7'">
+                        S7-1200 and S7-1500 need two settings in TIA Portal: allow PUT/GET access under Protection, and turn off
+                        Optimized block access for each data block you read. PUT/GET has no password, so keep the PLC in its own network.
+                    </p>
+                    <p class="text-muted" invisible="protocol != 'mqtt' or not username or mqtt_tls">
+                        Without encryption, the password travels through the factory network in plain text.
+                    </p>
+                    <p class="text-muted" invisible="protocol not in ('opcua', 'mqtt') or not username">
                         The password stays on the factory PC. Save it there with: python machine_program.py password <field name="id" nolabel="1" class="oe_inline" options="{'format': false}"/>
                     </p>
                 </sheet>
@@ -171,7 +184,7 @@
         <field name="name">Connections</field>
         <field name="res_model">machine.connection</field>
         <field name="view_mode">list,form</field>
-        <field name="help" type="html"><p class="o_view_nocontent_smiling_face">Add a PLC, a meter or a SCADA server</p>
+        <field name="help" type="html"><p class="o_view_nocontent_smiling_face">Add a PLC, a meter, a SCADA server or an MQTT broker</p>
             <p>One connection for each device, or for each serial line or Modbus gateway with several devices behind it.</p></field>
     </record>
 
@@ -237,8 +250,8 @@
                         <group string="Where It Comes From">
                             <field name="machine_id"/>
                             <field name="connection_id"/>
-                            <field name="address" placeholder="40001"/>
-                            <field name="data_type" invisible="protocol not in ('modbus_tcp', 'modbus_rtu', 'other')"/>
+                            <field name="address" placeholder="40001, DB10.DBW4 or a topic"/>
+                            <field name="data_type" invisible="protocol not in ('modbus_tcp', 'modbus_rtu', 's7', 'other')"/>
                             <field name="unit" invisible="protocol not in ('modbus_tcp', 'modbus_rtu', 'other')"/>
                         </group>
                         <group string="What It Means">

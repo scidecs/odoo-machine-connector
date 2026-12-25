@@ -17,14 +17,28 @@ Windows
      The program then starts with Windows.
 
 Linux
-  1. python3 -m pip install -r requirements.txt   (not needed if you only use Modbus TCP)
+  1. python3 -m pip install -r requirements.txt   (not needed if you only use Modbus TCP or Siemens S7)
   2. python3 machine_program.py setup
   3. python3 machine_program.py
   4. To start it with the computer, see scidecs-machine.service.
 
+Update
+  1. Stop the program. If it starts with Windows: schtasks /end /tn "Scidecs Machine Connector"
+  2. Download it again from Odoo and unpack it over this folder. Your access key, passwords and waiting readings stay.
+  3. Windows: double-click start.bat once, which also installs new packages. Linux: python3 -m pip install -r requirements.txt
+  4. Restart the PC, or start the program as before.
+
+Siemens S7
+  S7-300, 400, 1200 and 1500 over the network. On an S7-1200 or S7-1500, two settings in TIA Portal are needed:
+  allow PUT/GET access under Protection, and turn off Optimized block access for each data block you want to read.
+  PUT/GET has no password. Anyone in the same network can then use it, so keep the PLC in its own network.
+
+MQTT
+  The program only listens. If your broker uses its own certificate, save the CA as broker_ca.pem in this folder.
+
 Useful commands
   python machine_program.py check        read every connection once and show the values
-  python machine_program.py password 4   save the OPC UA password of connection 4 on this PC only
+  python machine_program.py password 4   save the password of connection 4 on this PC only (OPC UA, MQTT)
   python machine_program.py setup        new Odoo address or access key
 
 Files it makes
