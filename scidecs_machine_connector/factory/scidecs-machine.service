@@ -1,0 +1,16 @@
+# Linux: copy to /etc/systemd/system/, change the two paths and the user, then run:
+#   sudo systemctl enable --now scidecs-machine
+[Unit]
+Description=Scidecs Machine Connector
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=machine
+WorkingDirectory=/opt/scidecs-machine
+ExecStart=/usr/bin/python3 /opt/scidecs-machine/machine_program.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

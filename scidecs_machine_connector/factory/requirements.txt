@@ -1,0 +1,5 @@
+# Modbus TCP needs nothing from this list.
+# OPC UA:
+asyncua>=1.1,<4
+# Modbus over a serial line (RS-485):
+pyserial>=3.5,<4
