@@ -33,7 +33,7 @@ VERSION = "1.0.0"
 HERE = pathlib.Path(__file__).resolve().parent
 BATCH = 2000            # readings in one message
 REPEAT = 60             # an unchanged value is sent again after this many seconds
-QUIET = 30              # a sign of life when there is nothing to send
+QUIET = 10              # a sign of life when there is nothing to send
 KEEP = 1_000_000        # readings kept on disk while Odoo is away; the oldest go first
 log = logging.getLogger("machine")
 
