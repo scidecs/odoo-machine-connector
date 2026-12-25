@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="rule_machine_gateway_company" model="ir.rule">
+        <field name="name">machine.gateway: own companies</field>
+        <field name="model_id" ref="model_machine_gateway"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_machine_connection_company" model="ir.rule">
+        <field name="name">machine.connection: own companies</field>
+        <field name="model_id" ref="model_machine_connection"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_machine_machine_company" model="ir.rule">
+        <field name="name">machine.machine: own companies</field>
+        <field name="model_id" ref="model_machine_machine"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_machine_signal_company" model="ir.rule">
+        <field name="name">machine.signal: own companies</field>
+        <field name="model_id" ref="model_machine_signal"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_machine_rule_company" model="ir.rule">
+        <field name="name">machine.rule: own companies</field>
+        <field name="model_id" ref="model_machine_rule"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_machine_reading_company" model="ir.rule">
+        <field name="name">machine.reading: own companies</field>
+        <field name="model_id" ref="model_machine_reading"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_machine_period_company" model="ir.rule">
+        <field name="name">machine.period: own companies</field>
+        <field name="model_id" ref="model_machine_period"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_machine_count_company" model="ir.rule">
+        <field name="name">machine.count: own companies</field>
+        <field name="model_id" ref="model_machine_count"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_machine_alarm_company" model="ir.rule">
+        <field name="name">machine.alarm: own companies</field>
+        <field name="model_id" ref="model_machine_alarm"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_machine_found_company" model="ir.rule">
+        <field name="name">machine.found: own companies</field>
+        <field name="model_id" ref="model_machine_found"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+</odoo>

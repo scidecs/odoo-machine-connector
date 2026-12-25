@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data noupdate="1">
+        <record id="cron_scidecs_usage" model="ir.cron">
+            <field name="name">PLC Machine Connector: update check and usage report</field>
+            <field name="model_id" ref="model_machine_link_usage"/>
+            <field name="state">code</field>
+            <field name="code">model._cron_report()</field>
+            <field name="interval_number">1</field>
+            <field name="interval_type">hours</field><field name="numbercall">-1</field>
+            <field name="active" eval="True"/>
+        </record>
+    </data>
+
+    <record id="view_scidecs_usage_settings_form" model="ir.ui.view">
+        <field name="name">machine.link.usage.settings.form</field>
+        <field name="model">machine.link.usage.settings</field>
+        <field name="arch" type="xml">
+            <form string="Updates &amp; Alerts">
+                <div invisible="not notice" class="mb-3">
+                    <field name="notice" nolabel="1"/>
+                </div>
+                <p class="text-muted">
+                    Installed version <field name="installed_version" nolabel="1" class="oe_inline"/>.
+                    Register an email and phone / WhatsApp to be told by Scidecs about critical bug fixes for PLC Machine Connector.
+                </p>
+                <group string="Critical alerts contact (optional)">
+                    <field name="contact_name" placeholder="Your name"/>
+                    <field name="contact_email" placeholder="name@company.com" widget="email"/>
+                    <field name="contact_phone" placeholder="+91 98765 43210"/>
+                </group>
+                <group string="Usage reporting">
+                    <field name="usage_reporting" widget="radio" options="{'horizontal': true}"/>
+                </group>
+                <p class="text-muted small">
+                    When on, the app reports once a day to Scidecs: an install ID, the Odoo address, the Odoo company
+                    names and country, Odoo and app versions, user counts, record counts for this app, and the contact above if
+                    entered. Never machine names, addresses, readings, production counts or access keys.
+                </p>
+                <div class="alert alert-info mb-0" role="status">
+                    <b>Need help?</b> Scidecs builds this app and helps with set-up and roll-outs:
+                    <a href="https://www.scidecs.com/contact?source=odoo-app-machine-connector" target="_blank" rel="noopener">free first consultation</a>
+                    &#8226; <a href="https://wa.me/918095195951?text=Hi%20Scidecs%2C%20I%20am%20using%20PLC%20Machine%20Connector%20and%20need%20help%20with%20" target="_blank" rel="noopener">WhatsApp +91 80951 95951</a>
+                    &#8226; <a href="mailto:hello@scidecs.com">hello@scidecs.com</a>
+                </div>
+                <footer>
+                    <button name="action_save" string="Save" type="object" class="btn-primary"/>
+                    <button string="Cancel" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_scidecs_usage_settings" model="ir.actions.act_window">
+        <field name="name">Updates &amp; Alerts</field>
+        <field name="res_model">machine.link.usage.settings</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+    </record>
+
+    <!-- Asked once after an install or upgrade from Apps; Skip closes it for good. -->
+    <record id="view_scidecs_welcome_form" model="ir.ui.view">
+        <field name="name">machine.link.usage.settings.welcome</field>
+        <field name="model">machine.link.usage.settings</field>
+        <field name="priority">99</field>
+        <field name="arch" type="xml">
+            <form string="PLC Machine Connector is ready">
+                <sheet>
+                    <h2>PLC Machine Connector is ready</h2>
+                    <p>
+                        Want to hear about important fixes, and get free help with your first set-up?
+                        Leave an email or a phone number, or skip this.
+                    </p>
+                    <group>
+                        <group>
+                            <field name="contact_name" placeholder="Your name"/>
+                            <field name="contact_email" placeholder="name@company.com"/>
+                            <field name="contact_phone" placeholder="+91 98765 43210"/>
+                        </group>
+                    </group>
+                    <div class="d-flex gap-2 mb-3">
+                        <button name="action_welcome_save" string="Send me alerts" type="object" class="btn-primary"/>
+                        <button name="action_welcome_skip" string="Skip" type="object" class="btn-secondary"/>
+                    </div>
+                    <p class="text-muted small mb-0">
+                        Your details go to Scidecs, who make this app, and are used only for update alerts and set-up help.
+                        Change or remove them at any time in Machines &gt; Updates &amp; Alerts, where you can also see
+                        what the app reports and turn it off.
+                    </p>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_scidecs_welcome" model="ir.actions.act_window">
+        <field name="name">PLC Machine Connector is ready</field>
+        <field name="res_model">machine.link.usage.settings</field>
+        <field name="view_mode">form</field>
+        <field name="view_id" ref="view_scidecs_welcome_form"/>
+        <field name="target">current</field>
+    </record>
+
+    <record id="action_scidecs_welcome_open" model="ir.actions.server">
+        <field name="name">PLC Machine Connector: ask for an alert contact</field>
+        <field name="model_id" ref="model_machine_link_usage_settings"/>
+        <field name="state">code</field>
+        <field name="code">action = env["machine.link.usage"]._welcome_action()</field>
+    </record>
+
+    <data noupdate="1">
+        <!-- A high sequence: another app's own set-up screen always goes first. -->
+        <record id="todo_scidecs_welcome" model="ir.actions.todo">
+            <field name="name">PLC Machine Connector: alert contact</field>
+            <field name="action_id" ref="action_scidecs_welcome_open"/>
+            <field name="sequence">100</field>
+        </record>
+    </data>
+
+    <menuitem id="menu_scidecs_usage_settings" name="Updates &amp; Alerts" parent="menu_scidecs_machine_connector_root"
+              action="action_scidecs_usage_settings" sequence="99" groups="base.group_system"/>
+</odoo>
