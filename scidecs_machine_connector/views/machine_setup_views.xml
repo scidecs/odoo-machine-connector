@@ -1,0 +1,355 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_machine_gateway_list" model="ir.ui.view">
+        <field name="name">machine.gateway.list</field>
+        <field name="model">machine.gateway</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="name"/>
+                <field name="status" widget="badge" decoration-success="status == 'online'" decoration-danger="status == 'offline'" decoration-muted="status == 'new'"/>
+                <field name="last_seen"/>
+                <field name="waiting"/>
+                <field name="computer"/>
+                <field name="program_version"/>
+                <field name="user_id"/>
+                <field name="company_id" groups="base.group_multi_company" optional="show"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_machine_gateway_form" model="ir.ui.view">
+        <field name="name">machine.gateway.form</field>
+        <field name="model">machine.gateway</field>
+        <field name="arch" type="xml">
+            <form>
+                <header invisible="is_sample">
+                    <button name="action_download" type="object" string="Download Program" class="btn-primary" invisible="last_seen"/>
+                    <button name="action_new_key" type="object" string="New Access Key" class="btn-primary" invisible="key_hint"/>
+                    <button name="action_download" type="object" string="Download Program" invisible="not last_seen"/>
+                    <button name="action_new_key" type="object" string="New Access Key" invisible="not key_hint" confirm="The running program stops sending until it gets the new key. Continue?"/>
+                    <field name="status" widget="statusbar"/>
+                </header>
+                <sheet>
+                    <field name="active" invisible="1"/>
+                    <field name="is_sample" invisible="1"/>
+                    <widget name="web_ribbon" title="Archived" bg_color="text-bg-danger" invisible="active"/>
+                    <div class="alert alert-info" role="status" invisible="not is_sample">Simulated data. Remove it under Configuration, Remove Sample Machines.</div>
+                    <div class="alert alert-warning" role="status" invisible="not clock_note"><field name="clock_note" nolabel="1"/></div>
+                    <div class="oe_title"><label for="name"/><h1><field name="name" placeholder="Main Plant"/></h1></div>
+                    <group>
+                        <group string="Contact">
+                            <field name="last_seen"/>
+                            <field name="waiting"/>
+                            <field name="computer"/>
+                            <field name="program_version"/>
+                            <field name="key_hint" invisible="is_sample"/>
+                        </group>
+                        <group string="Settings">
+                            <field name="user_id" widget="many2one_avatar_user"/>
+                            <field name="alert_minutes"/>
+                            <field name="send_seconds"/>
+                            <field name="keep_days"/>
+                            <field name="company_id" groups="base.group_multi_company" options="{'no_create': True}"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Connections" name="connections">
+                            <field name="connection_ids">
+                                <list>
+                                    <field name="name"/>
+                                    <field name="protocol"/>
+                                    <field name="signal_count"/>
+                                    <field name="status" widget="badge" decoration-success="status == 'ok'" decoration-danger="status == 'error'" decoration-muted="status == 'new'"/>
+                                    <field name="last_ok"/>
+                                    <field name="error"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="How to Start" name="start" invisible="is_sample">
+                            <ol>
+                                <li>Choose a PC in the factory that stays on, reaches the machines and has internet. Windows or Linux.</li>
+                                <li>Install Python 3.9 or later on it (python.org, tick "Add python.exe to PATH").</li>
+                                <li>Press <b>Download Program</b> and unpack the file on that PC.</li>
+                                <li>Press <b>New Access Key</b> and copy the key. It is shown only once.</li>
+                                <li>Start <b>start.bat</b> (Windows) or <b>machine_program.py</b> (Linux) and paste the key.</li>
+                                <li>This page shows Online within a minute. Then add connections and signals here in Odoo.</li>
+                            </ol>
+                            <p class="text-muted">The program only reads machines and only calls out to Odoo. No port has to be opened in the factory.</p>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="action_machine_gateway" model="ir.actions.act_window">
+        <field name="name">Factory Programs</field>
+        <field name="res_model">machine.gateway</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html"><p class="o_view_nocontent_smiling_face">Create your first factory program</p>
+            <p>It is a small program on a PC near the machines. It reads them and sends the readings to Odoo.</p></field>
+    </record>
+    <record id="view_machine_gateway_key_form" model="ir.ui.view">
+        <field name="name">machine.gateway.key.form</field>
+        <field name="model">machine.gateway.key</field>
+        <field name="arch" type="xml">
+            <form>
+                <p>Copy this key now and paste it into the factory program. Odoo keeps only a fingerprint of it and can't show it again.</p>
+                <group><field name="key" widget="CopyClipboardChar"/></group>
+                <footer><button special="cancel" string="Done" class="btn-primary"/></footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_machine_connection_list" model="ir.ui.view">
+        <field name="name">machine.connection.list</field>
+        <field name="model">machine.connection</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="name"/>
+                <field name="protocol"/>
+                <field name="gateway_id"/>
+                <field name="signal_count"/>
+                <field name="status" widget="badge" decoration-success="status == 'ok'" decoration-danger="status == 'error'" decoration-muted="status == 'new'"/>
+                <field name="last_ok"/>
+                <field name="error"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_machine_connection_form" model="ir.ui.view">
+        <field name="name">machine.connection.form</field>
+        <field name="model">machine.connection</field>
+        <field name="arch" type="xml">
+            <form>
+                <header>
+                    <button name="action_find" type="object" string="Get Signal List" class="btn-primary" invisible="protocol != 'opcua' or not id"/>
+                    <button name="action_found" type="object" string="Choose Signals" invisible="not found_ids"/>
+                    <field name="status" widget="statusbar"/>
+                </header>
+                <sheet>
+                    <field name="active" invisible="1"/>
+                    <field name="id" invisible="1"/>
+                    <field name="found_ids" invisible="1"/>
+                    <div class="oe_button_box" name="button_box">
+                        <button name="action_signals" type="object" class="oe_stat_button" icon="fa-list"><field name="signal_count" widget="statinfo" string="Signals"/></button>
+                    </div>
+                    <widget name="web_ribbon" title="Archived" bg_color="text-bg-danger" invisible="active"/>
+                    <div class="alert alert-danger" role="alert" invisible="not error"><field name="error" nolabel="1"/></div>
+                    <div class="alert alert-info" role="status" invisible="not find_note"><field name="find_note" nolabel="1"/></div>
+                    <div class="oe_title"><label for="name"/><h1><field name="name" placeholder="Line 1 PLC"/></h1></div>
+                    <group>
+                        <group string="Connection">
+                            <field name="protocol"/>
+                            <field name="host" placeholder="192.168.1.20" invisible="protocol != 'modbus_tcp'" required="protocol == 'modbus_tcp'"/>
+                            <field name="port" options="{'format': false}" invisible="protocol != 'modbus_tcp'"/>
+                            <field name="serial_port" placeholder="COM3" invisible="protocol != 'modbus_rtu'" required="protocol == 'modbus_rtu'"/>
+                            <field name="baudrate" invisible="protocol != 'modbus_rtu'"/>
+                            <field name="parity" invisible="protocol != 'modbus_rtu'"/>
+                            <field name="stopbits" invisible="protocol != 'modbus_rtu'"/>
+                            <field name="unit" invisible="protocol not in ('modbus_tcp', 'modbus_rtu')"/>
+                            <field name="endpoint" placeholder="opc.tcp://192.168.1.30:4840" invisible="protocol != 'opcua'" required="protocol == 'opcua'"/>
+                            <field name="security" invisible="protocol != 'opcua'"/>
+                            <field name="username" placeholder="Empty for anonymous" invisible="protocol != 'opcua'"/>
+                            <field name="driver" placeholder="weigh_scale" invisible="protocol != 'other'" required="protocol == 'other'"/>
+                            <field name="options" placeholder="host = 192.168.1.40" invisible="protocol != 'other'"/>
+                        </group>
+                        <group string="Reading">
+                            <field name="gateway_id"/>
+                            <field name="poll_seconds"/>
+                            <field name="timeout_seconds"/>
+                            <field name="low_word_first" invisible="protocol not in ('modbus_tcp', 'modbus_rtu')"/>
+                            <field name="swap_bytes" invisible="protocol not in ('modbus_tcp', 'modbus_rtu')"/>
+                            <field name="last_ok"/>
+                        </group>
+                    </group>
+                    <p class="text-muted" invisible="protocol != 'opcua' or not username">
+                        The password stays on the factory PC. Save it there with: python machine_program.py password <field name="id" nolabel="1" class="oe_inline" options="{'format': false}"/>
+                    </p>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="action_machine_connection" model="ir.actions.act_window">
+        <field name="name">Connections</field>
+        <field name="res_model">machine.connection</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html"><p class="o_view_nocontent_smiling_face">Add a PLC, a meter or a SCADA server</p>
+            <p>One connection for each device, or for each serial line or Modbus gateway with several devices behind it.</p></field>
+    </record>
+
+    <record id="view_machine_found_list" model="ir.ui.view">
+        <field name="name">machine.found.list</field>
+        <field name="model">machine.found</field>
+        <field name="arch" type="xml">
+            <list create="false" delete="false" decoration-muted="added">
+                <header><button name="action_add" type="object" string="Add to Machine" class="btn-primary"/></header>
+                <field name="name"/>
+                <field name="address"/>
+                <field name="kind"/>
+                <field name="value"/>
+                <field name="added"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_machine_found_add_form" model="ir.ui.view">
+        <field name="name">machine.found.add.form</field>
+        <field name="model">machine.found.add</field>
+        <field name="arch" type="xml">
+            <form>
+                <group><field name="machine_id"/></group>
+                <field name="found_ids" readonly="1"><list><field name="name"/><field name="address"/><field name="value"/></list></field>
+                <p class="text-muted">Signals that were added before are skipped. Afterwards, set what each one is used as.</p>
+                <footer><button name="action_add" type="object" string="Add" class="btn-primary"/><button special="cancel" string="Cancel"/></footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_machine_signal_list" model="ir.ui.view">
+        <field name="name">machine.signal.list</field>
+        <field name="model">machine.signal</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="machine_id"/>
+                <field name="name"/>
+                <field name="role"/>
+                <field name="display_value"/>
+                <field name="last_time"/>
+                <field name="connection_id"/>
+                <field name="address"/>
+                <field name="data_type" optional="hide"/>
+                <field name="error"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_machine_signal_form" model="ir.ui.view">
+        <field name="name">machine.signal.form</field>
+        <field name="model">machine.signal</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <field name="active" invisible="1"/>
+                    <field name="protocol" invisible="1"/>
+                    <div class="oe_button_box" name="button_box">
+                        <button name="action_readings" type="object" class="oe_stat_button" icon="fa-line-chart" string="Readings" invisible="not last_time"/>
+                    </div>
+                    <widget name="web_ribbon" title="Archived" bg_color="text-bg-danger" invisible="active"/>
+                    <div class="alert alert-danger" role="alert" invisible="not error"><field name="error" nolabel="1"/></div>
+                    <div class="oe_title"><label for="name"/><h1><field name="name" placeholder="Motor temperature"/></h1></div>
+                    <group>
+                        <group string="Where It Comes From">
+                            <field name="machine_id"/>
+                            <field name="connection_id"/>
+                            <field name="address" placeholder="40001"/>
+                            <field name="data_type" invisible="protocol not in ('modbus_tcp', 'modbus_rtu', 'other')"/>
+                            <field name="unit" invisible="protocol not in ('modbus_tcp', 'modbus_rtu', 'other')"/>
+                        </group>
+                        <group string="What It Means">
+                            <field name="role"/>
+                            <field name="true_when" invisible="role not in ('running', 'fault')"/>
+                            <field name="true_above" invisible="role not in ('running', 'fault') or true_when != 'above'"/>
+                            <field name="true_values" placeholder="2, 3" invisible="role not in ('running', 'fault') or true_when != 'values'"/>
+                            <field name="scale" invisible="role in ('running', 'fault')"/>
+                            <field name="offset" invisible="role != 'measure'"/>
+                            <field name="uom" placeholder="°C" invisible="role in ('running', 'fault')"/>
+                            <field name="counter_max" invisible="role not in ('good', 'reject')"/>
+                        </group>
+                        <group string="Now">
+                            <field name="display_value"/>
+                            <field name="last_time"/>
+                        </group>
+                        <group string="History">
+                            <field name="keep_history"/>
+                            <field name="history_minutes" invisible="not keep_history"/>
+                            <field name="deadband" invisible="role != 'measure'"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Rules" name="rules">
+                            <field name="rule_ids" context="{'default_signal_id': id}">
+                                <list><field name="name"/><field name="summary"/><field name="severity"/><field name="user_id"/><field name="make_request"/></list>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_machine_signal_search" model="ir.ui.view">
+        <field name="name">machine.signal.search</field>
+        <field name="model">machine.signal</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="machine_id"/>
+                <field name="connection_id"/>
+                <field name="address"/>
+                <filter name="problem" string="With a Problem" domain="[('error', '!=', False)]"/>
+                <filter name="inactive" string="Archived" domain="[('active', '=', False)]"/>
+                <group>
+                    <filter name="by_machine" string="Machine" context="{'group_by': 'machine_id'}"/>
+                    <filter name="by_connection" string="Connection" context="{'group_by': 'connection_id'}"/>
+                    <filter name="by_role" string="Used As" context="{'group_by': 'role'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+    <record id="action_machine_signal" model="ir.actions.act_window">
+        <field name="name">Signals</field>
+        <field name="res_model">machine.signal</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html"><p class="o_view_nocontent_smiling_face">Add the first signal</p>
+            <p>A signal is one value of a machine: running, a counter, a temperature. Lists of addresses can also be imported from a spreadsheet.</p></field>
+    </record>
+
+    <record id="view_machine_rule_list" model="ir.ui.view">
+        <field name="name">machine.rule.list</field>
+        <field name="model">machine.rule</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="machine_id"/>
+                <field name="name"/>
+                <field name="summary"/>
+                <field name="severity" widget="badge" decoration-danger="severity == 'critical'" decoration-warning="severity == 'warning'" decoration-info="severity == 'info'"/>
+                <field name="user_id"/>
+                <field name="make_request"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_machine_rule_form" model="ir.ui.view">
+        <field name="name">machine.rule.form</field>
+        <field name="model">machine.rule</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <field name="active" invisible="1"/>
+                    <widget name="web_ribbon" title="Archived" bg_color="text-bg-danger" invisible="active"/>
+                    <div class="oe_title"><label for="name"/><h1><field name="name" placeholder="Motor too hot"/></h1></div>
+                    <group>
+                        <group string="When">
+                            <field name="signal_id"/>
+                            <field name="kind"/>
+                            <label for="limit"/>
+                            <div class="o_row"><field name="limit" class="oe_inline"/> <field name="uom" class="oe_inline" readonly="1"/></div>
+                            <field name="minutes" invisible="kind == 'every'"/>
+                            <field name="margin" invisible="kind not in ('above', 'below')"/>
+                            <field name="next_at" invisible="kind != 'every'"/>
+                        </group>
+                        <group string="Then">
+                            <field name="severity"/>
+                            <field name="user_id" widget="many2one_avatar_user"/>
+                            <field name="make_request"/>
+                            <field name="maintenance_type" invisible="not make_request"/>
+                            <field name="request_id" invisible="not request_id"/>
+                        </group>
+                    </group>
+                    <group><field name="instructions" placeholder="Check the cooling fan and the belt tension."/></group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="action_machine_rule" model="ir.actions.act_window">
+        <field name="name">Rules</field>
+        <field name="res_model">machine.rule</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html"><p class="o_view_nocontent_smiling_face">Add a rule</p>
+            <p>For example: temperature above 80 °C for 5 minutes, or a service every 500 running hours.</p></field>
+    </record>
+</odoo>

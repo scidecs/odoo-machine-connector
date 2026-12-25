@@ -1,5 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <menuitem id="menu_scidecs_machine_connector_root" name="Machines" sequence="90"
+    <menuitem id="menu_scidecs_machine_connector_root" name="Machines" sequence="90" groups="group_machine_user"
               web_icon="scidecs_machine_connector,static/description/icon.png"/>
+    <menuitem id="menu_machine_machines" name="Machines" parent="menu_scidecs_machine_connector_root" action="action_machine_machine" sequence="10"/>
+    <menuitem id="menu_machine_stops" name="Stops" parent="menu_scidecs_machine_connector_root" action="action_machine_period" sequence="20"/>
+    <menuitem id="menu_machine_alarms" name="Alarms" parent="menu_scidecs_machine_connector_root" action="action_machine_alarm" sequence="30"/>
+    <menuitem id="menu_machine_counts" name="Production Counts" parent="menu_scidecs_machine_connector_root" action="action_machine_count" sequence="40"/>
+    <menuitem id="menu_machine_readings" name="Readings" parent="menu_scidecs_machine_connector_root" action="action_machine_reading" sequence="50"/>
+    <menuitem id="menu_machine_config" name="Configuration" parent="menu_scidecs_machine_connector_root" sequence="90" groups="group_machine_manager"/>
+    <menuitem id="menu_machine_gateways" name="Factory Programs" parent="menu_machine_config" action="action_machine_gateway" sequence="10"/>
+    <menuitem id="menu_machine_connections" name="Connections" parent="menu_machine_config" action="action_machine_connection" sequence="20"/>
+    <menuitem id="menu_machine_signals" name="Signals" parent="menu_machine_config" action="action_machine_signal" sequence="30"/>
+    <menuitem id="menu_machine_rules" name="Rules" parent="menu_machine_config" action="action_machine_rule" sequence="40"/>
+    <menuitem id="menu_machine_sample_add" name="Add Sample Machines" parent="menu_machine_config" action="action_add_sample" sequence="80"/>
+    <menuitem id="menu_machine_sample_remove" name="Remove Sample Machines" parent="menu_machine_config" action="action_remove_sample" sequence="81"/>
 </odoo>

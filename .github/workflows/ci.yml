@@ -1,15 +1,19 @@
 name: CI
 
-# Every pull request and push to a release branch must pass these checks
-# before it is merged or picked up by the Odoo Apps Store scan.
+# Branch "dev" holds the source for every series and is tested on all of them.
+# Release branches hold one series each and are what the Odoo Apps Store scans.
 on:
   workflow_dispatch:
   pull_request:
   push:
-    branches: ["18.0", "19.0", "20.0", "main"]
+    branches: ["dev", "17.0", "18.0", "19.0", "20.0", "main"]
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   checks:
@@ -23,9 +27,34 @@ jobs:
       - name: Manifest, code, XML, store page and publication hygiene
         run: python .github/store_checks.py scidecs_machine_connector
 
+  factory:
+    name: Factory program ${{ matrix.os }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.13", opcua: "asyncua>=1.1,<4" }
+          - { os: ubuntu-latest, python: "3.10", opcua: "asyncua==1.1.5" }
+          - { os: windows-latest, python: "3.12", opcua: "asyncua>=1.1,<4" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -q "${{ matrix.opcua }}" pymodbus pyserial
+      - name: Read independent Modbus and OPC UA servers
+        run: python -W ignore -m unittest discover -s factory_tests
+
   odoo:
-    name: Odoo post-install tests
+    name: Odoo tests ${{ matrix.series }}
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        series: ${{ fromJSON((github.base_ref || github.ref_name) == 'dev' && '["17.0","18.0","19.0","20.0"]' || (github.base_ref || github.ref_name) == 'main' && '["19.0"]' || format('["{0}"]', github.base_ref || github.ref_name)) }}
     services:
       postgres:
         image: postgres:16
@@ -39,32 +68,36 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          path: addons
-      - name: Odoo series from the manifest
-        id: series
+          path: src
+      - name: Module in the form Odoo ${{ matrix.series }} needs
         run: |
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import ast
-          s = open("addons/scidecs_machine_connector/__manifest__.py").read()
-          print("version=" + ast.literal_eval(s[s.index("{"):])["version"][:4])
-          PY
+          mkdir addons
+          if [ -f src/scripts/make_series.py ]; then python3 src/scripts/make_series.py "${{ matrix.series }}" addons
+          else cp -R src/scidecs_machine_connector addons/; fi
+          grep -q '"version": "${{ matrix.series }}\.' addons/scidecs_machine_connector/__manifest__.py
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Fetch Odoo ${{ steps.series.outputs.version }}
-        run: git clone --depth 1 --branch "${{ steps.series.outputs.version }}" https://github.com/odoo/odoo.git odoo
+      - name: Fetch Odoo ${{ matrix.series }}
+        run: git clone -q --depth 1 --branch "${{ matrix.series }}" https://github.com/odoo/odoo.git odoo
       - name: Install Odoo dependencies
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libldap2-dev libsasl2-dev libpq-dev
-          pip install -q wheel setuptools
+          pip install -q wheel "setuptools<80"
           pip install -q -r odoo/requirements.txt
+          pip install -q websocket-client  # without it Odoo skips browser tests and still reports success
+      - name: Start Chrome once, so its slow first start doesn't make Odoo skip browser tests
+        run: timeout 90 google-chrome --headless=new --no-sandbox --disable-gpu --dump-dom about:blank > /dev/null 2>&1 || true
       - name: Install the module and run its tests
         env:
           PGPASSWORD: odoo
         run: |
           python odoo/odoo-bin --addons-path=odoo/addons,addons \
             --db_host=localhost --db_user=odoo --db_password=odoo -d ci \
-            -i l10n_in,scidecs_machine_connector --test-enable --test-tags /scidecs_machine_connector \
-            --stop-after-init --log-level=test --without-demo=all 2>&1 | tee odoo.log
-          grep -q "0 failed, 0 error(s)" odoo.log
+            -i scidecs_machine_connector --test-enable --test-tags /scidecs_machine_connector \
+            --stop-after-init --log-level=test --without-demo=all > odoo.log 2>&1 || true
+          grep -E " (ERROR|CRITICAL) |^(FAIL|ERROR):|Error: |failed, .* error\(s\) of" odoo.log | cut -c1-400 | head -60 || true
+          if grep -qE " (ERROR|CRITICAL) " odoo.log; then echo "--- end of log"; tail -80 odoo.log | cut -c1-400; exit 1; fi
+          if grep -qE "scidecs_machine_connector.*skipped|websocket-client module is not installed" odoo.log; then echo "ERROR: a test was skipped"; exit 1; fi
+          grep -qE "0 failed, 0 error\(s\) of [1-9][0-9]* tests" odoo.log

@@ -1,0 +1,179 @@
+# -*- coding: utf-8 -*-
+import re
+
+from odoo import api, fields, models
+from odoo.exceptions import UserError, ValidationError
+
+MODBUS = ("modbus_tcp", "modbus_rtu")
+
+
+class MachineConnection(models.Model):
+    _name = "machine.connection"
+    _description = "Machine Connection"
+    _order = "name"
+
+    name = fields.Char(required=True, help="For example the PLC, the meter panel or the SCADA server.")
+    active = fields.Boolean(default=True)
+    gateway_id = fields.Many2one("machine.gateway", "Factory Program", required=True, ondelete="cascade", index=True,
+                                 default=lambda self: self.env["machine.gateway"].search([("is_sample", "=", False)], limit=1))
+    company_id = fields.Many2one(related="gateway_id.company_id", store=True, index=True)
+    protocol = fields.Selection([
+        ("modbus_tcp", "Modbus TCP"), ("modbus_rtu", "Modbus RTU (serial line)"), ("opcua", "OPC UA"),
+        ("simulator", "Simulator"), ("other", "Own driver"),
+    ], "Type", required=True, default="modbus_tcp")
+    host = fields.Char("IP Address", help="Address of the device in the factory network, for example 192.168.1.20.")
+    port = fields.Integer(default=502)
+    unit = fields.Integer("Device Number", default=1, help="Also called unit ID, slave ID or station. A signal can have its own number when several devices share one line.")
+    serial_port = fields.Char(help="COM3 on Windows, /dev/ttyUSB0 on Linux.")
+    baudrate = fields.Selection([(str(b), str(b)) for b in (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200)], "Speed", default="9600")
+    parity = fields.Selection([("N", "None"), ("E", "Even"), ("O", "Odd")], default="N")
+    stopbits = fields.Selection([("1", "1"), ("2", "2")], "Stop Bits", default="1")
+    low_word_first = fields.Boolean("Low Word First", help="Turn on if 32-bit values look wrong while 16-bit values are right.")
+    swap_bytes = fields.Boolean("Swap Bytes", help="Rarely needed. Turn on if every value looks wrong.")
+    endpoint = fields.Char("Server Address", help="For example opc.tcp://192.168.1.30:4840")
+    security = fields.Selection([("none", "None"), ("encrypt", "Sign and encrypt (Basic256Sha256)")], default="none")
+    username = fields.Char("User Name", help="The password is not stored in Odoo. Save it on the factory PC with: python machine_program.py password <connection number>")
+    driver = fields.Char("Driver File", help="Name of a file in the my_drivers folder of the factory program, without .py.")
+    options = fields.Text(help="Settings for your own driver, one per line: name = value")
+    poll_seconds = fields.Float("Read Every (seconds)", default=5.0, digits=(6, 1))
+    timeout_seconds = fields.Float("Timeout (seconds)", default=3.0, digits=(6, 1))
+    signal_ids = fields.One2many("machine.signal", "connection_id", string="Signals")
+    signal_count = fields.Integer(compute="_compute_signal_count")
+    found_ids = fields.One2many("machine.found", "connection_id", string="Signals Offered by the Server")
+    find_requested = fields.Boolean("Signal List Requested", readonly=True, copy=False)
+    find_note = fields.Char("Signal List", readonly=True, copy=False)
+
+    status = fields.Selection([("new", "Not read yet"), ("ok", "Connected"), ("error", "Problem")], default="new", readonly=True, copy=False)
+    error = fields.Char("Problem", readonly=True, copy=False)
+    last_ok = fields.Datetime("Last Read", readonly=True, copy=False)
+
+    @api.depends("signal_ids")
+    def _compute_signal_count(self):
+        for connection in self:
+            connection.signal_count = len(connection.signal_ids)
+
+    @api.constrains("protocol", "host", "port", "unit", "serial_port", "endpoint", "driver", "poll_seconds", "timeout_seconds")
+    def _check_settings(self):
+        for c in self:
+            if c.protocol == "modbus_tcp" and not (c.host or "").strip():
+                raise ValidationError(self.env._("Enter the IP address of the device."))
+            if c.protocol == "modbus_tcp" and not 1 <= c.port <= 65535:
+                raise ValidationError(self.env._("The port is a number from 1 to 65535. Modbus TCP normally uses 502."))
+            if c.protocol in MODBUS and not 0 <= c.unit <= 255:
+                raise ValidationError(self.env._("The device number goes from 0 to 255."))
+            if c.protocol == "modbus_rtu" and not (c.serial_port or "").strip():
+                raise ValidationError(self.env._("Enter the serial port, for example COM3."))
+            if c.protocol == "opcua" and not re.match(r"opc\.tcp://[^/\s]+", (c.endpoint or "").strip()):
+                raise ValidationError(self.env._("The server address starts with opc.tcp://, for example opc.tcp://192.168.1.30:4840"))
+            if c.protocol == "other" and not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", c.driver or ""):
+                raise ValidationError(self.env._("The driver file name has small letters, digits and _ only, for example weigh_scale."))
+            if not 0.5 <= c.poll_seconds <= 3600 or not 0.2 <= c.timeout_seconds <= 60:
+                raise ValidationError(self.env._("Read every 0.5 to 3600 seconds, with a timeout of 0.2 to 60 seconds."))
+
+    def write(self, vals):
+        result = super().write(vals)
+        if "protocol" in vals:
+            self.signal_ids._check_address()
+        return result
+
+    def _options(self):
+        out = {}
+        for line in (self.options or "").splitlines():
+            name, sign, value = line.partition("=")
+            if sign and name.strip():
+                out[name.strip()] = value.strip()
+        return out
+
+    def _program_settings(self):
+        """What the factory program needs to read this connection. No password: that stays on the factory PC."""
+        self.ensure_one()
+        data = {"id": self.id, "name": self.name, "protocol": self.protocol, "poll": self.poll_seconds, "timeout": self.timeout_seconds}
+        if self.protocol in MODBUS:
+            data.update(unit=self.unit, low_word_first=self.low_word_first, swap_bytes=self.swap_bytes)
+        if self.protocol == "modbus_tcp":
+            data.update(host=self.host.strip(), port=self.port)
+        elif self.protocol == "modbus_rtu":
+            data.update(serial_port=self.serial_port.strip(), baudrate=int(self.baudrate or 9600), parity=self.parity or "N", stopbits=int(self.stopbits or 1))
+        elif self.protocol == "opcua":
+            data.update(endpoint=self.endpoint.strip(), security=self.security or "none", username=(self.username or "").strip())
+        elif self.protocol == "other":
+            data.update(driver=self.driver, options=self._options())
+        data["signals"] = [s._program_settings() for s in self.signal_ids.filtered(lambda s: s.active and s.machine_id.active).sorted("id")]
+        return data
+
+    # ------------------------------------------------------------------ signal list of an OPC UA server
+    def action_find(self):
+        self.ensure_one()
+        if self.protocol == "opcua" and not self.gateway_id.last_seen:
+            raise UserError(self.env._("Start the factory program first. It fetches the list from the server."))
+        self.write({"find_requested": True, "find_note": self.env._("Asked at %s. The list appears here within a minute.",
+                                                                    fields.Datetime.context_timestamp(self, fields.Datetime.now()).strftime("%H:%M"))})
+
+    def _take_found(self, rows, error):
+        self.ensure_one()
+        self.found_ids.unlink()
+        used = set(self.signal_ids.mapped("address"))
+        values = []
+        for row in rows[:2000]:
+            if isinstance(row, dict) and row.get("address"):
+                value = row.get("value")
+                values.append({
+                    "connection_id": self.id, "address": str(row["address"])[:250], "name": str(row.get("path") or row["address"])[:250],
+                    "kind": str(row.get("type") or "")[:20], "value": "%g" % value if isinstance(value, (int, float)) else "",
+                    "added": row["address"] in used})
+        self.env["machine.found"].create(values)
+        note = error or self.env._("%(count)s signals found.", count=len(values))
+        self.write({"find_requested": False, "find_note": str(note)[:250]})
+
+    def action_signals(self):
+        self.ensure_one()
+        return {
+            "type": "ir.actions.act_window", "name": self.env._("Signals of %s", self.name), "res_model": "machine.signal", "view_mode": "list,form",
+            "domain": [("connection_id", "=", self.id)], "context": {"default_connection_id": self.id},
+        }
+
+    def action_found(self):
+        self.ensure_one()
+        return {
+            "type": "ir.actions.act_window", "name": self.env._("Signals Offered by %s", self.name), "res_model": "machine.found", "view_mode": "list",
+            "domain": [("connection_id", "=", self.id)],
+        }
+
+
+class MachineFound(models.Model):
+    _name = "machine.found"
+    _description = "Signal offered by a server"
+    _order = "name"
+
+    connection_id = fields.Many2one("machine.connection", required=True, ondelete="cascade", index=True)
+    company_id = fields.Many2one(related="connection_id.company_id", store=True)
+    name = fields.Char("Place and Name", readonly=True)
+    address = fields.Char("Node ID", readonly=True)
+    kind = fields.Char("Type", readonly=True)
+    value = fields.Char("Value When Listed", readonly=True)
+    added = fields.Boolean(readonly=True)
+
+    def action_add(self):
+        return {
+            "type": "ir.actions.act_window", "name": self.env._("Add %s Signals to a Machine", len(self)), "res_model": "machine.found.add",
+            "view_mode": "form", "target": "new", "context": {"default_found_ids": [(6, 0, self.ids)]},
+        }
+
+
+class MachineFoundAdd(models.TransientModel):
+    _name = "machine.found.add"
+    _description = "Add listed signals to a machine"
+
+    machine_id = fields.Many2one("machine.machine", "Machine", required=True)
+    found_ids = fields.Many2many("machine.found", string="Signals")
+
+    def action_add(self):
+        self.ensure_one()
+        rows = self.found_ids.filtered(lambda f: not f.added)
+        self.env["machine.signal"].create([{
+            "name": row.name.split(" / ")[-1][:60], "machine_id": self.machine_id.id, "connection_id": row.connection_id.id,
+            "address": row.address, "data_type": "auto"} for row in rows])
+        rows.sudo().write({"added": True})
+        return {
+            "type": "ir.actions.act_window", "name": self.machine_id.name, "res_model": "machine.machine", "view_mode": "form", "res_id": self.machine_id.id,
+        }
