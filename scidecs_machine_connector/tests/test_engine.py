@@ -144,8 +144,8 @@ class TestEngine(MachineCase):
         self.feed((2, self.good, 5002), (3, self.good, 5003))
         self.assertEqual(sum(self.env["machine.count"].search([]).mapped("good")), 11)
 
-    def order(self, tracking="none"):
-        product = self.env["product.product"].create({"name": "Bracket", "tracking": tracking} | (
+    def order(self, **more):
+        product = self.env["product.product"].create({"name": "Bracket", **more} | (
             {"is_storable": True} if "is_storable" in self.env["product.product"]._fields else {"type": "product"}))
         part = self.env["product.product"].create({"name": "Sheet"})
         bom = self.env["mrp.bom"].create({
@@ -183,7 +183,7 @@ class TestEngine(MachineCase):
             count.action_confirm()
 
     def test_serial_numbers_are_refused(self):
-        self.order("serial")
+        self.order(tracking="serial")
         self.feed((1, self.good, 0), (5, self.good, 4))
         with self.assertRaises(UserError):
             self.env["machine.count"].search([]).action_confirm()

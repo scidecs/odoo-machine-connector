@@ -41,8 +41,11 @@ class MachineRule(models.Model):
     def _compute_summary(self):
         words = dict(self._fields["kind"]._description_selection(self.env))
         for rule in self:
+            if rule.kind == "every":
+                rule.summary = self.env._("%(signal)s: every %(limit)g %(unit)s", signal=rule.signal_id.name or "", limit=rule.limit, unit=rule.uom or "").strip()
+                continue
             text = "%s %s %g %s" % (rule.signal_id.name or "", words.get(rule.kind, ""), rule.limit, rule.uom or "")
-            rule.summary = self.env._("%(rule)s for %(minutes)g minutes", rule=text.strip(), minutes=rule.minutes) if rule.minutes and rule.kind != "every" else text.strip()
+            rule.summary = self.env._("%(rule)s for %(minutes)g minutes", rule=text.strip(), minutes=rule.minutes) if rule.minutes else text.strip()
 
     @api.constrains("kind", "limit", "minutes", "margin")
     def _check_numbers(self):

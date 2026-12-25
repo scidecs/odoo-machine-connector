@@ -122,7 +122,7 @@ class MachineMachine(models.Model):
         return self._open("machine.count", self.env._("Production Counts"), "list,form,pivot,graph")
 
     def action_readings(self):
-        return self._open("machine.reading", self.env._("Readings"), "graph,list,pivot", search_default_today=1, search_default_measures=1, search_default_by_signal=1)
+        return self._open("machine.reading", self.env._("Readings"), "list,pivot,graph", search_default_today=1, search_default_measures=1, search_default_by_signal=1)
 
     # ------------------------------------------------------------------ engine
     def _process(self, rows):

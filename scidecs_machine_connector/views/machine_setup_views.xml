@@ -57,7 +57,7 @@
                                 <list>
                                     <field name="name"/>
                                     <field name="protocol"/>
-                                    <field name="signal_count"/>
+                                    <field name="signal_count" string="Signals"/>
                                     <field name="status" widget="badge" decoration-success="status == 'ok'" decoration-danger="status == 'error'" decoration-muted="status == 'new'"/>
                                     <field name="last_ok"/>
                                     <field name="error"/>
@@ -107,7 +107,7 @@
                 <field name="name"/>
                 <field name="protocol"/>
                 <field name="gateway_id"/>
-                <field name="signal_count"/>
+                <field name="signal_count" string="Signals"/>
                 <field name="status" widget="badge" decoration-success="status == 'ok'" decoration-danger="status == 'error'" decoration-muted="status == 'new'"/>
                 <field name="last_ok"/>
                 <field name="error"/>
@@ -264,7 +264,7 @@
                     <notebook>
                         <page string="Rules" name="rules">
                             <field name="rule_ids" context="{'default_signal_id': id}">
-                                <list><field name="name"/><field name="summary"/><field name="severity"/><field name="user_id"/><field name="make_request"/></list>
+                                <list><field name="name"/><field name="summary"/><field name="severity"/><field name="user_id"/><field name="make_request" string="Request"/></list>
                             </field>
                         </page>
                     </notebook>
@@ -309,7 +309,7 @@
                 <field name="summary"/>
                 <field name="severity" widget="badge" decoration-danger="severity == 'critical'" decoration-warning="severity == 'warning'" decoration-info="severity == 'info'"/>
                 <field name="user_id"/>
-                <field name="make_request"/>
+                <field name="make_request" string="Request"/>
             </list>
         </field>
     </record>
@@ -327,9 +327,9 @@
                             <field name="signal_id"/>
                             <field name="kind"/>
                             <label for="limit"/>
-                            <div class="o_row"><field name="limit" class="oe_inline"/> <field name="uom" class="oe_inline" readonly="1"/></div>
+                            <div><field name="limit" class="oe_inline" digits="[16, 2]"/><span class="ms-1"><field name="uom" class="oe_inline" readonly="1"/></span></div>
                             <field name="minutes" invisible="kind == 'every'"/>
-                            <field name="margin" invisible="kind not in ('above', 'below')"/>
+                            <field name="margin" digits="[16, 2]" invisible="kind not in ('above', 'below')"/>
                             <field name="next_at" invisible="kind != 'every'"/>
                         </group>
                         <group string="Then">

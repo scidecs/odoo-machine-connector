@@ -17,11 +17,17 @@ RATES = {1: (0.4, 64.0, 11.0), 2: (0.05, 48.0, 7.5), 3: (0.9, 55.0, 18.0)}  # pi
 SIGNALS = ("running", "fault", "good", "reject", "temperature", "hours", "energy")
 
 
-def _run_seconds(t):
+def _day(machine):
+    """The stops of one day. The second machine stops longer, the third shorter."""
+    factor = {2: 1.3, 3: 0.7}.get(machine, 1.0)
+    return [(begin, length * factor, fault) for begin, length, fault in DAY]
+
+
+def _run_seconds(t, day):
     """Seconds the machine has been running since START."""
     days, rest = divmod(t, 86400)
-    total = days * sum(3600 - 60 * length for _begin, length, _fault in DAY)
-    for hour, (begin, length, _fault) in enumerate(DAY):
+    total = days * sum(3600 - 60 * length for _begin, length, _fault in day)
+    for hour, (begin, length, _fault) in enumerate(day):
         inside = min(max(rest - hour * 3600, 0), 3600)
         total += inside - min(max(inside - begin * 60, 0), length * 60)
     return total
@@ -36,13 +42,14 @@ def value(address, timestamp):
     rate, normal, power = RATES.get(machine, RATES[1])
     t = max(timestamp - START, 0) + machine * 19000  # every machine is at another point of the day
     hour, second = int(t % 86400 // 3600), t % 3600
-    begin, length, is_fault = DAY[hour]
+    day = _day(machine)
+    begin, length, is_fault = day[hour]
     stopped = begin * 60 <= second < (begin + length) * 60
     if name == "running":
         return 0.0 if stopped else 1.0
     if name == "fault":
         return 1.0 if stopped and is_fault else 0.0
-    run = _run_seconds(t)
+    run = _run_seconds(t, day)
     if name == "good":
         return float(int(run * rate) - int(run * rate * 0.018))
     if name == "reject":

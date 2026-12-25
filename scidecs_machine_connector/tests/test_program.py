@@ -132,15 +132,15 @@ class TestWeb(HttpCase, MachineCase):
         self.assertEqual(self.heat.last_value, 21.5)
 
     def test_download(self):
-        self.user("mgr", "scidecs_machine_connector.group_machine_manager")
-        self.user("op7")
+        self.user("manager1", "scidecs_machine_connector.group_machine_manager")
+        self.user("operator7")
         self.env.flush_all()
-        self.authenticate("mgr", "mgr")
+        self.authenticate("manager1", "manager1")
         pack = zipfile.ZipFile(io.BytesIO(self.url_open("/scidecs_machine/program/%d" % self.gateway.id).content))
         names = pack.namelist()
         for name in ("machine_program.py", "drivers.py", "start.bat", "my_drivers/example.py", "config.json"):
             self.assertIn("ScidecsMachine/" + name, names)
         config = json.loads(pack.read("ScidecsMachine/config.json"))
         self.assertEqual((config["key"], config["database"]), ("", self.env.cr.dbname))
-        self.authenticate("op7", "op7")
+        self.authenticate("operator7", "operator7")
         self.assertEqual(self.url_open("/scidecs_machine/program/%d" % self.gateway.id).status_code, 404)
