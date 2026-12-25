@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <menuitem id="menu_scidecs_machine_connector_root" name="Machines" sequence="90"
+              web_icon="scidecs_machine_connector,static/description/icon.png"/>
+</odoo>
