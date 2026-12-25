@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_machine_machine_kanban" model="ir.ui.view">
+        <field name="name">machine.machine.kanban</field>
+        <field name="model">machine.machine</field>
+        <field name="arch" type="xml">
+            <kanban sample="0" quick_create="false">
+                <field name="state"/>
+                <field name="alarm_count"/>
+                <field name="reason_count"/>
+                <templates>
+                    <t t-name="card">
+                        <div class="d-flex flex-column w-100">
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <field name="name" class="fw-bold fs-5"/>
+                                <field name="state" widget="badge" decoration-success="state == 'running'" decoration-warning="state == 'stopped'" decoration-danger="state == 'fault'" decoration-muted="state in ('offline', 'none')"/>
+                            </div>
+                            <div class="text-muted mb-2"><t t-if="record.state_text.raw_value">For <field name="state_text"/></t><t t-if="record.workcenter_id.raw_value"> at <field name="workcenter_id"/></t></div>
+                            <div class="d-flex justify-content-between"><span>Good today</span><field name="good_today" class="fw-bold"/></div>
+                            <div class="d-flex justify-content-between"><span>Rejected today</span><field name="reject_today" class="fw-bold"/></div>
+                            <div class="d-flex justify-content-between"><span>Running, last 24 h</span><span class="fw-bold"><field name="run_share"/> %</span></div>
+                            <div class="text-muted small mt-2"><field name="values_text"/></div>
+                            <div class="mt-2">
+                                <span t-if="record.alarm_count.raw_value" class="text-danger me-3"><i class="fa fa-bell" title="Open alarms"/> Open alarms: <field name="alarm_count"/></span>
+                                <span t-if="record.reason_count.raw_value" class="text-warning-emphasis"><i class="fa fa-question-circle" title="Stops without a reason"/> Need a reason: <field name="reason_count"/></span>
+                            </div>
+                        </div>
+                    </t>
+                </templates>
+            </kanban>
+        </field>
+    </record>
+    <record id="view_machine_machine_list" model="ir.ui.view">
+        <field name="name">machine.machine.list</field>
+        <field name="model">machine.machine</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="sequence" widget="handle"/>
+                <field name="name"/>
+                <field name="workcenter_id" optional="show"/>
+                <field name="state" widget="badge" decoration-success="state == 'running'" decoration-warning="state == 'stopped'" decoration-danger="state == 'fault'" decoration-muted="state in ('offline', 'none')"/>
+                <field name="state_text"/>
+                <field name="good_today"/>
+                <field name="reject_today"/>
+                <field name="run_share"/>
+                <field name="alarm_count"/>
+                <field name="company_id" groups="base.group_multi_company" optional="hide"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_machine_machine_form" model="ir.ui.view">
+        <field name="name">machine.machine.form</field>
+        <field name="model">machine.machine</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <div class="oe_button_box" name="button_box">
+                        <button name="action_stops" type="object" class="oe_stat_button" icon="fa-pause"><field name="reason_count" widget="statinfo" string="Need a Reason"/></button>
+                        <button name="action_alarms" type="object" class="oe_stat_button" icon="fa-bell"><field name="alarm_count" widget="statinfo" string="Open Alarms"/></button>
+                        <button name="action_counts" type="object" class="oe_stat_button" icon="fa-cubes"><field name="good_today" widget="statinfo" string="Good Today"/></button>
+                        <button name="action_readings" type="object" class="oe_stat_button" icon="fa-line-chart" string="Readings"/>
+                    </div>
+                    <widget name="web_ribbon" title="Archived" bg_color="text-bg-danger" invisible="active"/>
+                    <field name="active" invisible="1"/>
+                    <div class="oe_title"><label for="name"/><h1><field name="name" placeholder="Filling Line 1"/></h1></div>
+                    <group>
+                        <group string="Now">
+                            <field name="state" widget="badge" decoration-success="state == 'running'" decoration-warning="state == 'stopped'" decoration-danger="state == 'fault'" decoration-muted="state in ('offline', 'none')"/>
+                            <field name="state_since"/>
+                            <field name="run_share"/>
+                            <field name="reject_today"/>
+                        </group>
+                        <group string="In Odoo">
+                            <field name="workcenter_id" options="{'no_create': True}"/>
+                            <field name="equipment_id" options="{'no_create': True}"/>
+                            <field name="log_downtime" invisible="not workcenter_id"/>
+                            <field name="min_stop_minutes"/>
+                            <field name="company_id" groups="base.group_multi_company" options="{'no_create': True}"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Signals" name="signals">
+                            <field name="signal_ids">
+                                <list>
+                                    <field name="sequence" widget="handle"/>
+                                    <field name="name"/>
+                                    <field name="role"/>
+                                    <field name="display_value"/>
+                                    <field name="last_time"/>
+                                    <field name="connection_id"/>
+                                    <field name="address"/>
+                                    <field name="error" decoration-danger="error"/>
+                                    <button name="action_readings" type="object" icon="fa-line-chart" title="Readings" invisible="not keep_history"/>
+                                    <field name="keep_history" column_invisible="1"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Notes" name="notes"><field name="note" placeholder="Manuals, contacts, service history"/></page>
+                    </notebook>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+    <record id="view_machine_machine_search" model="ir.ui.view">
+        <field name="name">machine.machine.search</field>
+        <field name="model">machine.machine</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="workcenter_id"/>
+                <filter name="running" string="Running" domain="[('state', '=', 'running')]"/>
+                <filter name="down" string="Stopped or Fault" domain="[('state', 'in', ('stopped', 'fault'))]"/>
+                <filter name="offline" string="No Contact" domain="[('state', '=', 'offline')]"/>
+                <separator/>
+                <filter name="inactive" string="Archived" domain="[('active', '=', False)]"/>
+                <group>
+                    <filter name="by_state" string="Status" context="{'group_by': 'state'}"/>
+                    <filter name="by_workcenter" string="Work Center" context="{'group_by': 'workcenter_id'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+    <record id="action_add_sample" model="ir.actions.server">
+        <field name="name">Add Sample Machines</field>
+        <field name="model_id" ref="model_machine_gateway"/>
+        <field name="state">code</field>
+        <field name="code">action = model.action_add_sample()</field>
+    </record>
+    <record id="action_remove_sample" model="ir.actions.server">
+        <field name="name">Remove Sample Machines</field>
+        <field name="model_id" ref="model_machine_gateway"/>
+        <field name="state">code</field>
+        <field name="code">action = model.action_remove_sample()</field>
+    </record>
+    <record id="action_machine_machine" model="ir.actions.act_window">
+        <field name="name">Machines</field>
+        <field name="res_model">machine.machine</field>
+        <field name="view_mode">kanban,list,form</field>
+        <field name="help" type="html"><p class="o_view_nocontent_smiling_face">No machines yet</p>
+            <p>To look around first, open Configuration, Add Sample Machines. Three simulated machines appear with their last 24 hours.</p>
+            <p>For your own machines, create a factory program under Configuration, start it on a PC in the factory, then add connections and signals.</p></field>
+    </record>
+</odoo>
