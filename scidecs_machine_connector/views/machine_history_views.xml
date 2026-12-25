@@ -1,0 +1,302 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_machine_period_list" model="ir.ui.view">
+        <field name="name">machine.period.list</field>
+        <field name="model">machine.period</field>
+        <field name="arch" type="xml">
+            <list create="false" editable="bottom" decoration-warning="needs_reason">
+                <field name="machine_id"/>
+                <field name="state" widget="badge" decoration-success="state == 'running'" decoration-warning="state == 'stopped'" decoration-danger="state == 'fault'" decoration-muted="state == 'offline'"/>
+                <field name="start"/>
+                <field name="end"/>
+                <field name="duration" sum="Total"/>
+                <field name="reason_id" options="{'no_create': True, 'no_open': True}" readonly="state not in ('stopped', 'fault')"/>
+                <field name="note"/>
+                <field name="needs_reason" column_invisible="1"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_machine_period_form" model="ir.ui.view">
+        <field name="name">machine.period.form</field>
+        <field name="model">machine.period</field>
+        <field name="arch" type="xml">
+            <form create="false">
+                <sheet>
+                    <div class="oe_title"><h1><field name="machine_id"/></h1></div>
+                    <group>
+                        <group>
+                            <field name="state" widget="badge" decoration-success="state == 'running'" decoration-warning="state == 'stopped'" decoration-danger="state == 'fault'"/>
+                            <field name="start"/>
+                            <field name="end"/>
+                            <field name="duration"/>
+                        </group>
+                        <group>
+                            <field name="reason_id" options="{'no_create': True, 'no_open': True}" readonly="state not in ('stopped', 'fault')"/>
+                            <field name="note"/>
+                            <field name="workcenter_id" options="{'no_open': True}"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_machine_period_pivot" model="ir.ui.view">
+        <field name="name">machine.period.pivot</field>
+        <field name="model">machine.period</field>
+        <field name="arch" type="xml"><pivot><field name="machine_id" type="row"/><field name="reason_id" type="col"/><field name="duration" type="measure"/></pivot></field>
+    </record>
+    <record id="view_machine_period_graph" model="ir.ui.view">
+        <field name="name">machine.period.graph</field>
+        <field name="model">machine.period</field>
+        <field name="arch" type="xml"><graph type="bar"><field name="machine_id"/><field name="reason_id"/><field name="duration" type="measure"/></graph></field>
+    </record>
+    <record id="view_machine_period_search" model="ir.ui.view">
+        <field name="name">machine.period.search</field>
+        <field name="model">machine.period</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="machine_id"/>
+                <field name="reason_id"/>
+                <filter name="needs_reason" string="Need a Reason" domain="[('needs_reason', '=', True)]"/>
+                <separator/>
+                <filter name="stopped" string="Stopped" domain="[('state', '=', 'stopped')]"/>
+                <filter name="fault" string="Fault" domain="[('state', '=', 'fault')]"/>
+                <separator/>
+                <filter name="period" string="Date" date="start"/>
+                <group>
+                    <filter name="by_machine" string="Machine" context="{'group_by': 'machine_id'}"/>
+                    <filter name="by_reason" string="Reason" context="{'group_by': 'reason_id'}"/>
+                    <filter name="by_day" string="Day" context="{'group_by': 'start:day'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+    <record id="action_machine_period" model="ir.actions.act_window">
+        <field name="name">Stops</field>
+        <field name="res_model">machine.period</field>
+        <field name="view_mode">list,form,pivot,graph</field>
+        <field name="domain">[('state', 'in', ('stopped', 'fault'))]</field>
+        <field name="help" type="html"><p class="o_view_nocontent_smiling_face">No stops recorded</p>
+            <p>Stops appear by themselves for machines with a Running or Fault signal.</p></field>
+    </record>
+
+    <record id="view_machine_reading_graph" model="ir.ui.view">
+        <field name="name">machine.reading.graph</field>
+        <field name="model">machine.reading</field>
+        <field name="arch" type="xml"><graph type="line" stacked="0"><field name="start" interval="hour"/><field name="value_avg" type="measure"/></graph></field>
+    </record>
+    <record id="view_machine_reading_list" model="ir.ui.view">
+        <field name="name">machine.reading.list</field>
+        <field name="model">machine.reading</field>
+        <field name="arch" type="xml">
+            <list create="false" edit="false">
+                <field name="start"/>
+                <field name="machine_id"/>
+                <field name="signal_id"/>
+                <field name="value_avg"/>
+                <field name="value_min"/>
+                <field name="value_max"/>
+                <field name="value_last"/>
+                <field name="uom"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_machine_reading_pivot" model="ir.ui.view">
+        <field name="name">machine.reading.pivot</field>
+        <field name="model">machine.reading</field>
+        <field name="arch" type="xml"><pivot><field name="signal_id" type="row"/><field name="start" interval="day" type="col"/><field name="value_avg" type="measure"/></pivot></field>
+    </record>
+    <record id="view_machine_reading_search" model="ir.ui.view">
+        <field name="name">machine.reading.search</field>
+        <field name="model">machine.reading</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="machine_id"/>
+                <field name="signal_id"/>
+                <filter name="measures" string="Measurements" domain="[('role', '=', 'measure')]"/>
+                <separator/>
+                <filter name="today" string="Last 24 Hours" domain="[('start', '&gt;=', (context_today() - relativedelta(days=1)).strftime('%Y-%m-%d'))]"/>
+                <filter name="period" string="Date" date="start"/>
+                <group>
+                    <filter name="by_machine" string="Machine" context="{'group_by': 'machine_id'}"/>
+                    <filter name="by_signal" string="Signal" context="{'group_by': 'signal_id'}"/>
+                    <filter name="by_hour" string="Hour" context="{'group_by': 'start:hour'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+    <record id="action_machine_reading" model="ir.actions.act_window">
+        <field name="name">Readings</field>
+        <field name="res_model">machine.reading</field>
+        <field name="view_mode">list,graph,pivot</field>
+        <field name="context">{'search_default_today': 1}</field>
+        <field name="help" type="html"><p class="o_view_nocontent_smiling_face">No readings yet</p></field>
+    </record>
+
+    <record id="view_machine_count_list" model="ir.ui.view">
+        <field name="name">machine.count.list</field>
+        <field name="model">machine.count</field>
+        <field name="arch" type="xml">
+            <list create="false">
+                <header><button name="action_confirm" type="object" string="Confirm" class="btn-primary" groups="mrp.group_mrp_user"/></header>
+                <field name="date"/>
+                <field name="machine_id"/>
+                <field name="workorder_id"/>
+                <field name="product_id"/>
+                <field name="good" sum="Total" digits="[16, 0]"/>
+                <field name="reject" sum="Total" digits="[16, 0]"/>
+                <field name="state" widget="badge" decoration-success="state == 'done'" decoration-info="state == 'new'"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_machine_count_form" model="ir.ui.view">
+        <field name="name">machine.count.form</field>
+        <field name="model">machine.count</field>
+        <field name="arch" type="xml">
+            <form create="false">
+                <header>
+                    <button name="action_confirm" type="object" string="Confirm" class="btn-primary" invisible="state != 'new' or not workorder_id" groups="mrp.group_mrp_user"/>
+                    <field name="state" widget="statusbar"/>
+                </header>
+                <sheet>
+                    <div class="oe_title"><h1><field name="machine_id"/></h1></div>
+                    <group>
+                        <group>
+                            <field name="date"/>
+                            <field name="first_time"/>
+                            <field name="last_time"/>
+                            <field name="good"/>
+                            <field name="reject"/>
+                        </group>
+                        <group>
+                            <field name="workorder_id" options="{'no_create': True}" readonly="state != 'new'" groups="mrp.group_mrp_user"/>
+                            <field name="production_id"/>
+                            <field name="product_id"/>
+                            <field name="confirmed_by" invisible="state != 'done'"/>
+                            <field name="confirmed_at" invisible="state != 'done'"/>
+                        </group>
+                    </group>
+                    <p class="text-muted" invisible="state != 'new'">Confirm puts all good pieces counted for this work order on the manufacturing order. You still close the order yourself. Rejected pieces are shown for information.</p>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_machine_count_pivot" model="ir.ui.view">
+        <field name="name">machine.count.pivot</field>
+        <field name="model">machine.count</field>
+        <field name="arch" type="xml"><pivot><field name="machine_id" type="row"/><field name="date" interval="day" type="col"/><field name="good" type="measure"/><field name="reject" type="measure"/></pivot></field>
+    </record>
+    <record id="view_machine_count_graph" model="ir.ui.view">
+        <field name="name">machine.count.graph</field>
+        <field name="model">machine.count</field>
+        <field name="arch" type="xml"><graph type="bar"><field name="date" interval="day"/><field name="machine_id"/><field name="good" type="measure"/></graph></field>
+    </record>
+    <record id="view_machine_count_search" model="ir.ui.view">
+        <field name="name">machine.count.search</field>
+        <field name="model">machine.count</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="machine_id"/>
+                <field name="product_id"/>
+                <field name="production_id"/>
+                <filter name="new" string="To Confirm" domain="[('state', '=', 'new')]"/>
+                <filter name="no_order" string="Without a Work Order" domain="[('workorder_id', '=', False)]"/>
+                <separator/>
+                <filter name="period" string="Date" date="date"/>
+                <group>
+                    <filter name="by_machine" string="Machine" context="{'group_by': 'machine_id'}"/>
+                    <filter name="by_product" string="Product" context="{'group_by': 'product_id'}"/>
+                    <filter name="by_day" string="Day" context="{'group_by': 'date:day'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+    <record id="action_machine_count" model="ir.actions.act_window">
+        <field name="name">Production Counts</field>
+        <field name="res_model">machine.count</field>
+        <field name="view_mode">list,form,pivot,graph</field>
+        <field name="help" type="html"><p class="o_view_nocontent_smiling_face">No pieces counted yet</p>
+            <p>Counts appear by themselves for machines with a Good or Rejected pieces counter.</p></field>
+    </record>
+
+    <record id="view_machine_alarm_list" model="ir.ui.view">
+        <field name="name">machine.alarm.list</field>
+        <field name="model">machine.alarm</field>
+        <field name="arch" type="xml">
+            <list create="false">
+                <header><button name="action_acknowledge" type="object" string="Acknowledge"/></header>
+                <field name="start"/>
+                <field name="machine_id"/>
+                <field name="name"/>
+                <field name="severity" widget="badge" decoration-danger="severity == 'critical'" decoration-warning="severity == 'warning'" decoration-info="severity == 'info'"/>
+                <field name="peak" string="Extreme"/>
+                <field name="uom"/>
+                <field name="end"/>
+                <field name="minutes" invisible="not end"/>
+                <field name="state" widget="badge" decoration-danger="state == 'open'" decoration-success="state == 'ended'" decoration-info="state == 'seen'"/>
+                <field name="request_id" optional="hide"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_machine_alarm_form" model="ir.ui.view">
+        <field name="name">machine.alarm.form</field>
+        <field name="model">machine.alarm</field>
+        <field name="arch" type="xml">
+            <form create="false" edit="false">
+                <header>
+                    <button name="action_acknowledge" type="object" string="Acknowledge" class="btn-primary" invisible="seen_by"/>
+                    <field name="state" widget="statusbar"/>
+                </header>
+                <sheet>
+                    <div class="oe_title"><h1><field name="name"/></h1></div>
+                    <group>
+                        <group>
+                            <field name="machine_id"/>
+                            <field name="signal_id"/>
+                            <field name="severity" widget="badge" decoration-danger="severity == 'critical'" decoration-warning="severity == 'warning'" decoration-info="severity == 'info'"/>
+                            <field name="value"/>
+                            <field name="peak"/>
+                            <field name="uom"/>
+                        </group>
+                        <group>
+                            <field name="start"/>
+                            <field name="end"/>
+                            <field name="minutes" invisible="not end"/>
+                            <field name="seen_by" invisible="not seen_by"/>
+                            <field name="seen_at" invisible="not seen_by"/>
+                            <field name="request_id" invisible="not request_id"/>
+                        </group>
+                    </group>
+                    <group><field name="instructions" invisible="not instructions"/></group>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+    <record id="view_machine_alarm_search" model="ir.ui.view">
+        <field name="name">machine.alarm.search</field>
+        <field name="model">machine.alarm</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="machine_id"/>
+                <filter name="open" string="Open" domain="[('state', '=', 'open')]"/>
+                <filter name="lasting" string="Not Ended" domain="[('end', '=', False)]"/>
+                <filter name="critical" string="Critical" domain="[('severity', '=', 'critical')]"/>
+                <separator/>
+                <filter name="period" string="Date" date="start"/>
+                <group>
+                    <filter name="by_machine" string="Machine" context="{'group_by': 'machine_id'}"/>
+                    <filter name="by_name" string="Alarm" context="{'group_by': 'name'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+    <record id="action_machine_alarm" model="ir.actions.act_window">
+        <field name="name">Alarms</field>
+        <field name="res_model">machine.alarm</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html"><p class="o_view_nocontent_smiling_face">No alarms</p>
+            <p>Alarms come from the rules under Configuration.</p></field>
+    </record>
+</odoo>
