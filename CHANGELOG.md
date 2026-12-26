@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.0 (December 2026)
+
+- Allen-Bradley ControlLogix, CompactLogix and Micro800 by tag name, with a list of the tags for ControlLogix and CompactLogix.
+- Allen-Bradley SLC 500 and MicroLogix by data file address.
+- Both are read only.
+
 ## 2.0.0 (December 2026)
 
 - Siemens S7-300, 400, 1200 and 1500: data blocks, markers, inputs and outputs. Read only.
