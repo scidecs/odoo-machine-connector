@@ -43,8 +43,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install -q "${{ matrix.opcua }}" pymodbus pyserial
-      - name: Read independent Modbus and OPC UA servers
+      - run: pip install -q "${{ matrix.opcua }}" pymodbus pyserial "paho-mqtt>=2,<3" amqtt "python-snap7==2.0.2"
+      - if: runner.os == 'Linux'
+        name: Mosquitto, free to read the settings the tests write
+        run: |
+          sudo apt-get install -y -qq mosquitto
+          sudo systemctl stop mosquitto
+          for f in /etc/apparmor.d/*mosquitto*; do [ -e "$f" ] && sudo apparmor_parser -R "$f"; done; true
+      - name: Read independent Modbus, OPC UA, S7 and MQTT servers
         run: python -W ignore -m unittest discover -s factory_tests
 
   odoo:

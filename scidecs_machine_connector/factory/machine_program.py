@@ -7,7 +7,7 @@ opens no port, and keeps readings on disk while Odoo can't be reached.
     python machine_program.py              run
     python machine_program.py setup        enter the Odoo address and access key again
     python machine_program.py check        read every connection once and print the values
-    python machine_program.py password 4   save the OPC UA password of connection 4 on this PC
+    python machine_program.py password 4   save the password of connection 4 on this PC (OPC UA, MQTT)
 """
 import argparse
 import getpass
@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 
 import drivers
 
-VERSION = "1.0.0"
+VERSION = "2.0.0"
 HERE = pathlib.Path(__file__).resolve().parent
 BATCH = 2000            # readings in one message
 REPEAT = 60             # an unchanged value is sent again after this many seconds
@@ -321,10 +321,12 @@ def one_at_a_time(folder):
 
 def setup(folder):
     path = folder / "config.json"
-    try:
-        old = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        old = {}
+    old = {}
+    for known in (path, folder / "odoo_address.json"):  # the second comes with the download and never replaces the first
+        try:
+            old = old or json.loads(known.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
     ask = lambda text, value: input("%s%s: " % (text, " [%s]" % value if value else "")).strip() or value or ""
     new = {"url": ask("Odoo address", old.get("url")).rstrip("/"), "database": ask("Database (empty if there is only one)", old.get("database")),
            "key": getpass.getpass("Access key from Odoo (not shown while you paste): ").strip() or old.get("key", "")}
