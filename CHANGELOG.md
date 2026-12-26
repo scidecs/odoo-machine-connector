@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.1 (December 2026)
+
+- New app icon. The factory program is unchanged and stays at 3.0.0, so nothing has to be updated on the factory PC.
+
 ## 3.0.0 (December 2026)
 
 - Allen-Bradley ControlLogix, CompactLogix and Micro800 by tag name, with a list of the tags for ControlLogix and CompactLogix.
