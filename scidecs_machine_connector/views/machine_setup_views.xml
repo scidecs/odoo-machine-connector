@@ -120,7 +120,7 @@
         <field name="arch" type="xml">
             <form>
                 <header>
-                    <button name="action_find" type="object" string="Get Signal List" class="btn-primary" invisible="protocol not in ('opcua', 'mqtt') or not id"/>
+                    <button name="action_find" type="object" string="Get Signal List" class="btn-primary" invisible="protocol not in ('opcua', 'ab', 'mqtt') or not id or (protocol == 'ab' and ab_controller == 'slc')"/>
                     <button name="action_found" type="object" string="Choose Signals" invisible="not found_ids"/>
                     <field name="status" widget="statusbar"/>
                 </header>
@@ -139,8 +139,10 @@
                     <group>
                         <group string="Connection">
                             <field name="protocol"/>
-                            <field name="host" placeholder="192.168.1.20" invisible="protocol not in ('modbus_tcp', 's7', 'mqtt')" required="protocol in ('modbus_tcp', 's7', 'mqtt')"/>
-                            <field name="port" options="{'enable_formatting': false}" invisible="protocol not in ('modbus_tcp', 's7', 'mqtt')"/>
+                            <field name="host" placeholder="192.168.1.20" invisible="protocol not in ('modbus_tcp', 's7', 'ab', 'mqtt')" required="protocol in ('modbus_tcp', 's7', 'ab', 'mqtt')"/>
+                            <field name="port" options="{'enable_formatting': false}" invisible="protocol not in ('modbus_tcp', 's7', 'ab', 'mqtt')"/>
+                            <field name="ab_controller" invisible="protocol != 'ab'" required="protocol == 'ab'"/>
+                            <field name="ab_slot" invisible="protocol != 'ab' or ab_controller != 'logix'"/>
                             <field name="rack" invisible="protocol != 's7'"/>
                             <field name="slot" invisible="protocol != 's7'"/>
                             <field name="mqtt_tls" invisible="protocol != 'mqtt'"/>
@@ -166,6 +168,12 @@
                             <field name="last_ok"/>
                         </group>
                     </group>
+                    <p class="text-muted" invisible="protocol != 'ab' or ab_controller == 'slc'">
+                        Use the tag names from the controller program. A tag can be read if its External Access is Read/Write or Read Only.
+                    </p>
+                    <p class="text-muted" invisible="protocol != 'ab' or ab_controller != 'slc'">
+                        The controller needs its own Ethernet port, for example MicroLogix 1100 and 1400 or SLC 5/05. Use data file addresses such as N7:0.
+                    </p>
                     <p class="text-muted" invisible="protocol != 's7'">
                         S7-1200 and S7-1500 need two settings in TIA Portal: allow PUT/GET access under Protection, and turn off
                         Optimized block access for each data block you read. PUT/GET has no password, so keep the PLC in its own network.
