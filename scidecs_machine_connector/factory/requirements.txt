@@ -3,5 +3,9 @@
 asyncua>=1.1,<4
 # MQTT:
 paho-mqtt>=2,<3
+# Allen-Bradley ControlLogix, CompactLogix and Micro800:
+pylogix>=1.1.8,<1.2
+# Allen-Bradley SLC 500 and MicroLogix:
+pycomm3>=1.2.14,<1.3
 # Modbus over a serial line (RS-485):
 pyserial>=3.5,<4

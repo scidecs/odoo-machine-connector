@@ -1,13 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Tests of the factory program against independent servers: pymodbus, asyncua, Snap7, the MQTT
-brokers amqtt and Mosquitto, and a small stand-in for Odoo.
+"""Tests of the factory program against independent servers: pymodbus, asyncua, Snap7, the
+Allen-Bradley simulators cpppo and ab_server (part of libplctag, named by AB_SERVER), the MQTT brokers amqtt and Mosquitto, and a small stand-in for Odoo.
 
-    pip install asyncua pymodbus pyserial paho-mqtt amqtt "python-snap7==2.0.2" && python -m unittest discover -s factory_tests -v
+    pip install asyncua pymodbus pyserial paho-mqtt amqtt "python-snap7==2.0.2" pylogix pycomm3 cpppo && python -m unittest discover -s factory_tests -v
 """
 import asyncio
+import faulthandler
 import http.server
 import json
 import logging
+import os
 import pathlib
 import shutil
 import socket
@@ -28,6 +30,8 @@ import machine_program as mp  # noqa: E402
 import simulator  # noqa: E402
 
 logging.disable(logging.CRITICAL)
+if os.environ.get("CI"):  # say where it hangs instead of waiting for the job's time limit
+    faulthandler.dump_traceback_later(400, exit=True)
 
 
 def free_port():
@@ -84,6 +88,18 @@ class TestAddressing(unittest.TestCase):
         for letter, kind in (("D", "auto"), ("W", "float32"), ("D", "int16"), ("D", "float64")):
             with self.assertRaises(ValueError):
                 addressing.s7_code(letter, kind)
+
+    def test_allen_bradley_addresses(self):
+        for text, same in (("Line1_Speed", 0), ("Counts[3]", 0), ("Grid[1, 2].Speed.3", "Grid[1,2].Speed.3"), ("Program:Main.Speed", 0), ("Local:1:I.Data.5", 0), ("_IO_EM_DI_00", 0)):
+            self.assertEqual(addressing.parse_logix(text), same or text)
+        for text in ("", "1abc", "a..b", "x[-1]", "x[", "Status.64", "a b/c", "x" * 41, "N7:0/1", "é"):
+            with self.assertRaises(ValueError, msg=text):
+                addressing.parse_logix(text)
+        for text, same in (("n7:0", "N7:0"), ("B3/17", "B3:1/1"), ("B3:1/4", 0), ("T4:0/DN", "T4:0.DN"), ("C5:0.ACC", 0), ("I:1/3", 0), ("I1:1.0/3", "I:1.0/3"), ("S2:1/15", "S:1/15")):
+            self.assertEqual(addressing.parse_slc(text), same or text)
+        for text in ("", "N7", "N7:0/16", "N7:256", "N2:0", "F8:0/1", "ST9:0", "T4:0.OV", "C5:0", "N7:0.1", "B3/4096", "Line1"):
+            with self.assertRaises(ValueError, msg=text):
+                addressing.parse_slc(text)
 
     def test_mqtt_addresses(self):
         self.assertEqual(addressing.parse_mqtt(" plant/line 1/speed "), ("plant/line 1/speed", ""))
@@ -485,6 +501,243 @@ class TestS7(unittest.TestCase):
         self.assertTrue(asked)
         for data in asked:
             self.assertEqual((data[4], data[13]), (1, 4), "every question is the read function")
+
+
+class AbCases:
+    """Reading an Allen-Bradley controller. The values are put there by the writing half of the libraries, which our program never uses."""
+    controller, started = "logix", None
+
+    def setUp(self):
+        self.port = free_port()
+        self.start()
+        self.fill()
+
+    def start(self, *more):
+        self.process = subprocess.Popen(self.command(*more), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.stop)
+
+        def ready():
+            try:
+                socket.create_connection(("127.0.0.1", self.port), 0.3).close()
+                return True
+            except OSError:
+                return False
+        self.assertTrue(until(ready), "the simulator didn't start")
+
+    def stop(self):
+        self.process.kill()
+        self.process.wait()
+
+    def driver(self, **more):
+        d = drivers.make(dict({"id": 1, "protocol": "ab", "controller": self.controller, "host": "127.0.0.1", "port": self.port, "slot": 0, "timeout": 2}, **more), ".")
+        self.addCleanup(d.close)
+        return d
+
+    def ask(self, *addresses, driver=None):
+        values = (driver or self.driver()).read([{"id": i, "address": a, "type": "auto"} for i, a in enumerate(addresses)])
+        return [values[i] for i in range(len(addresses))]
+
+    def test_values_first_and_again(self):
+        d = self.driver()
+        for _time in range(3):  # types are found out the first time, and known afterwards
+            self.assertEqual(self.ask(*self.values, driver=d), [float(v) for v in self.values.values()])
+
+    def test_one_wrong_address_does_not_hide_the_others(self):
+        d, good = self.driver(), list(self.values)[0]
+        for _time in range(2):
+            first, *wrong, last = self.ask(good, *self.wrong, "no such / thing", good, driver=d)
+            self.assertEqual((first, last), (float(self.values[good]),) * 2)
+            for address, value in zip(self.wrong, wrong):
+                self.assertIsInstance(value, drivers.DriverError, address)
+                self.assertIn(self.wrong[address], str(value))
+
+    def test_gone_and_back(self):
+        d, many = self.driver(timeout=1), list(self.values)
+        self.ask(*many, driver=d)
+        self.stop()
+        begin = time.time()
+        with self.assertRaises(drivers.DriverError):
+            self.ask(*many, driver=d)
+        with self.assertRaisesRegex(drivers.DriverError, "No connection"):
+            self.ask(*many, driver=d)
+        self.assertLess(time.time() - begin, 5, "a lost controller must not cost the timeout once per signal")
+        self.start()
+        self.fill()
+        self.assertEqual(self.ask(*many, driver=d), [float(v) for v in self.values.values()])
+
+    def test_rubbish(self):
+        many = list(self.values)
+        for reply in (b"HTTP/1.1 400 Bad Request\r\n\r\n" * 9, b"", b"\x65\x00\x04\x00" + bytes(12), b"\x65\x00\xff\xff" + bytes(40)):
+            server = socket.create_server(("127.0.0.1", 0))
+
+            def work(server=server, reply=reply):
+                while True:
+                    try:
+                        client, _ = server.accept()
+                    except OSError:
+                        return
+                    with client:
+                        client.settimeout(1)
+                        try:
+                            client.recv(500)
+                            client.sendall(reply)
+                        except OSError:
+                            pass
+            threading.Thread(target=work, daemon=True).start()
+            begin = time.time()
+            with self.assertRaises(drivers.DriverError):
+                self.ask(*many, driver=self.driver(port=server.getsockname()[1], timeout=0.6))
+            self.assertLess(time.time() - begin, 6)
+            server.close()
+
+
+class LogixCases(AbCases):
+    wrong = {"Nope": "no tag with this name", "Good[7]": "", "Good.45": ""}
+
+    def fill(self):
+        from pylogix import PLC
+        with PLC("127.0.0.1", port=self.port, timeout=3, Micro800=self.controller == "micro800") as plc:
+            for tag, value in self.put.items():
+                self.assertEqual(plc.Write(tag, value).Status, "Success", tag)
+
+    def test_reader_never_writes(self):
+        d, asked = self.driver(), []
+        d.open()
+        kind = type(d.plc.conn)
+        send = kind.send
+        self.addCleanup(setattr, kind, "send", send)
+        kind.send = lambda conn, request, *more: (asked.append(request[0]), send(conn, request, *more))[1]
+        for _time in range(2):
+            self.ask(*self.values, "Nope", driver=d)
+        if self.lists:
+            d.find()
+        self.assertTrue(asked)
+        # read, read a long value, several questions at once, list the tags, attributes and layout of a structure
+        self.assertLessEqual(set(asked), {0x4C, 0x52, 0x0A, 0x55, 0x03} if self.lists else {0x4C, 0x52, 0x0A})
+
+    def test_find(self):
+        if self.lists:
+            d = self.driver()
+            found = {f["address"]: f["value"] for f in d.find()}
+            for address, value in self.lists.items():
+                self.assertEqual(found.get(address), value, "%s in %s, read alone: %s" % (address, found, self.ask(address, driver=d)))
+
+
+class TestAbCpppo(LogixCases, unittest.TestCase):
+    put = {"Good": 70001, "Heat[2]": 64.5, "Run": True, "Small": -5, "Speed[1]": -300, "Big": 2 ** 40, "Wide": 0.125}
+    values = dict(put, **{"Good.0": 1, "Good.1": 0, "Good.4": 1, "Heat[0]": 0})
+    lists = {"Good": 70001.0, "Heat[0]": 0.0, "Run": 1.0, "Big": float(2 ** 40)}
+
+    def command(self, *more):
+        return [sys.executable, "-W", "ignore", "-m", "cpppo.server.enip", "-a", "127.0.0.1:%d" % self.port,
+                "Good=DINT", "Heat=REAL[4]", "Run=BOOL", "Small=SINT", "Speed=INT[3]", "Big=LINT", "Wide=LREAL"]
+
+
+AB_SERVER = os.environ.get("AB_SERVER")
+
+
+@unittest.skipUnless(AB_SERVER, "ab_server is not on this computer")
+class TestAbServerLogix(LogixCases, unittest.TestCase):
+    put = {"Good[0]": 70001, "Heat[2]": 64.5, "Small[0]": -5, "Speed[1]": -300, "Big[0]": 2 ** 40, "Wide[0]": 0.125, "Flags[33]": True, "Grid[1,2]": 12}
+    values = dict(put, **{"Good[0].0": 1, "Good[0].1": 0, "Heat[0]": 0, "Flags[32]": 0, "Flags[1]": 0, "Many[150]": 0})
+    lists = {"Good[0]": 70001.0, "Heat[0]": 0.0, "Big": float(2 ** 40)}
+    wrong = {"Nope": "", "Good[70]": "", "Flags": "list of bits", "Text[0]": ""}
+    plc, path = "ControlLogix", ["--path=1,0"]
+    tags = ["Good:DINT[2]", "Heat:REAL[4]", "Small:SINT[1]", "Speed:INT[3]", "Big:LINT[1]", "Wide:LREAL[1]", "Flags:BOOL[64]", "Grid:DINT[3,4]", "Many:DINT[200]", "Text:STRING[2]"]
+
+    def command(self, *more):
+        return [AB_SERVER, "--plc=" + self.plc, "--port=%d" % self.port, *self.path, *more, *("--tag=" + t for t in self.tags)]
+
+    def again(self, *more):
+        self.stop()
+        self.start(*more)
+
+    def test_many_tags_in_one_go(self):
+        d = self.driver()
+        for _time in range(2):
+            self.assertEqual(self.ask(*("Many[%d]" % i for i in range(200)), driver=d), [0.0] * 200)
+
+    def test_an_answer_that_never_ends(self):
+        self.again("--empty_frag=100000000")
+        begin = time.time()
+        try:
+            self.assertFalse([v for v in self.ask(*self.values, driver=self.driver(timeout=0.5)) if isinstance(v, float)])
+        except drivers.DriverError:
+            pass
+        self.assertLess(time.time() - begin, 60)
+
+    def test_trouble_never_gives_a_wrong_value(self):
+        many = list(self.values)
+        for fault in (["--no_reply=1"], ["--close-every=5"], ["--no_large_fo"], ["--reject_size=1"], ["--out_of_connections=4"], ["--corrupt=short_cpf:2"],
+                      ["--corrupt=item_len:2"], ["--startup-close-ms=300"], ["--delay-ms=5"]):
+            with self.subTest(fault=fault):
+                self.again(*fault)
+                d, begin, whole = self.driver(timeout=0.7), time.time(), 0
+                for _time in range(12):
+                    try:
+                        answers = self.ask(*many, driver=d)
+                    except drivers.DriverError:
+                        time.sleep(0.1)
+                        continue
+                    self.assertLessEqual({a for a in answers if isinstance(a, float)}, {0.0}, "the restarted simulator holds zeros only")
+                    whole += all(isinstance(a, float) for a in answers)
+                self.assertLess(time.time() - begin, 25)
+                if fault != ["--close-every=5"]:
+                    self.assertGreater(whole, 5, "reading works again afterwards")
+
+
+class TestAbServerMicro800(TestAbServerLogix):
+    controller, plc, path, lists = "micro800", "Micro800", [], {}
+    tags = [t for t in TestAbServerLogix.tags if "Flags" not in t and "Grid" not in t]
+    put = {k: v for k, v in TestAbServerLogix.put.items() if "Flags" not in k and "Grid" not in k}
+    values = dict(put, **{"Good[0].0": 1, "Good[0].1": 0, "Heat[0]": 0, "Many[150]": 0})
+    wrong = {"Nope": "", "Good[70]": ""}
+
+
+@unittest.skipUnless(AB_SERVER, "ab_server is not on this computer")
+class TestAbServerSlc(AbCases, unittest.TestCase):
+    controller, plc = "slc", "SLC500"
+    put = {"N7:0": -1234, "N7:9": 77, "F8:2": 64.5, "L19:1": 700001, "B3:1": 0b10010}
+    values = dict(put, **{"N7:9/0": 1, "N7:9/1": 0, "B3:1/4": 1, "B3/17": 1, "B3/16": 0, "B3/20": 1})
+    wrong = {"N7:200": "refused", "N99:0": "refused"}
+
+    def command(self, *more):
+        return [AB_SERVER, "--plc=" + self.plc, "--port=%d" % self.port, *more, "--tag=N7[10]", "--tag=F8[4]", "--tag=L19[3]", "--tag=B3[4]"]
+
+    def fill(self):
+        """With write packets of our own (function AA), since the library's own ones only fit 16-bit values."""
+        import pycomm3
+        from pycomm3.packets import SendUnitDataRequestPacket
+        with pycomm3.SLCDriver("127.0.0.1:%d" % self.port) as plc:
+            plc._cfg.update({"cip_path": [], "extended forward open": False, "connection_size": 500})  # this simulator has no slot in its path
+            self.assertTrue(plc._forward_open())
+            for number, (address, value) in enumerate(self.put.items(), 1):
+                name, element = address.split(":")
+                kind, code = {"N": (0x89, "<h"), "B": (0x85, "<h"), "F": (0x8A, "<f"), "L": (0x91, "<i")}[name[0]]
+                data = struct.pack(code, value)
+                packet = SendUnitDataRequestPacket(plc._sequence)
+                packet.add(b"\x4b\x02\x20\x67\x24\x01\x07" + bytes(6) + b"\x0f\x00" + struct.pack("<H", number) + b"\xaa"
+                           + bytes([len(data), int(name[1:]), kind, int(element), 0]) + data)
+                plc.send(packet)
+
+    def test_reader_never_writes(self):
+        d, asked = self.driver(), []
+        d.open()
+        send = d.plc._sock.send
+        d.plc._sock.send = lambda message, *more: (asked.append(message), send(message, *more))[1]
+        self.ask(*self.values, "N7:200", driver=d)
+        self.assertGreaterEqual(len(asked), len(self.values))
+        for message in asked:
+            # connected data, then "execute PCCC" (4B) with its 13 bytes, command 0F, status, number, and function A2, the read function
+            self.assertEqual((message[0], message[46], message[59], message[63]), (0x70, 0x4B, 0x0F, 0xA2))
+
+    def test_no_list(self):
+        with self.assertRaisesRegex(drivers.DriverError, "no list"):
+            self.driver().find()
+
+
+class TestAbServerMicroLogix(TestAbServerSlc):
+    plc = "Micrologix"
 
 
 class MqttCases:
