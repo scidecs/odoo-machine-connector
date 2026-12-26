@@ -6,6 +6,7 @@ import zipfile
 from datetime import timedelta
 
 from odoo import fields
+from odoo.exceptions import ValidationError
 from odoo.tests import HttpCase, tagged
 
 from .common import MachineCase
@@ -81,6 +82,33 @@ class TestReceive(MachineCase):
         self.machine.active = False
         self.assertFalse(self.gateway._program_settings()["connections"][0]["signals"])
 
+    def test_siemens_s7_and_mqtt_settings(self):
+        new = self.env["machine.connection"].create
+        plc = new({"name": "S7", "gateway_id": self.gateway.id, "protocol": "s7", "host": "10.0.0.5"})
+        broker = new({"name": "Broker", "gateway_id": self.gateway.id, "protocol": "mqtt", "host": "broker", "username": "odoo"})
+        self.assertEqual((plc.port, plc.rack, plc.slot, broker.port, self.connection.port), (102, 0, 1, 1883, 502))
+        broker.mqtt_tls = True
+        self.assertEqual(broker.port, 8883)
+        broker.port = 9001
+        broker.mqtt_tls = False
+        self.assertEqual(broker.port, 9001, "a chosen port stays")
+        speed = self.signal("Speed", "DB10.DBD4", "measure", connection_id=plc.id, data_type="float32")
+        self.signal("Run", "DB10.DBX0.1", "running", connection_id=plc.id)
+        self.signal("Heat", "plant/line1#heat", "measure", connection_id=broker.id)
+        by_id = {c["id"]: c for c in self.gateway._program_settings()["connections"]}
+        self.assertEqual({k: by_id[plc.id][k] for k in ("host", "port", "rack", "slot")}, {"host": "10.0.0.5", "port": 102, "rack": 0, "slot": 1})
+        self.assertEqual([(s["address"], s["type"]) for s in by_id[plc.id]["signals"]], [("DB10.DBD4", "float32"), ("DB10.DBX0.1", "auto")])
+        self.assertEqual((by_id[broker.id]["silence"], by_id[broker.id]["tls"], by_id[broker.id]["username"]), (600, False, "odoo"))
+        for record, values in ((plc, {"slot": 40}), (plc, {"host": "http://x/"}), (broker, {"mqtt_silence": -1}), (broker, {"mqtt_base": "a/#"}),
+                               (speed, {"data_type": "auto"}), (speed, {"address": "40001"}), (speed, {"address": "DB10.DBW4"}), (speed, {"connection_id": broker.id, "address": "a/+"})):
+            with self.assertRaises(ValidationError, msg=str(values)), self.cr.savepoint():
+                record.write(values)
+        self.gateway.program_version = "1.0.0"
+        self.assertIn("1.0.0", plc.program_note)
+        self.assertFalse(self.connection.program_note)
+        self.gateway.program_version = "2.0.0"
+        self.assertFalse(plc.program_note)
+
     def test_signal_list_of_a_server(self):
         self.signal("x", "40020", "measure")
         server = self.env["machine.connection"].create({"name": "SCADA", "gateway_id": self.gateway.id, "protocol": "opcua", "endpoint": "opc.tcp://10.0.0.9:4840"})
@@ -138,9 +166,10 @@ class TestWeb(HttpCase, MachineCase):
         self.authenticate("manager1", "manager1")
         pack = zipfile.ZipFile(io.BytesIO(self.url_open("/scidecs_machine/program/%d" % self.gateway.id).content))
         names = pack.namelist()
-        for name in ("machine_program.py", "drivers.py", "start.bat", "my_drivers/example.py", "config.json"):
+        for name in ("machine_program.py", "drivers.py", "start.bat", "my_drivers/example.py", "odoo_address.json"):
             self.assertIn("ScidecsMachine/" + name, names)
-        config = json.loads(pack.read("ScidecsMachine/config.json"))
-        self.assertEqual((config["key"], config["database"]), ("", self.env.cr.dbname))
+        self.assertNotIn("ScidecsMachine/config.json", names, "an update must not overwrite the saved access key")
+        config = json.loads(pack.read("ScidecsMachine/odoo_address.json"))
+        self.assertEqual((config.get("key"), config["database"]), (None, self.env.cr.dbname))
         self.authenticate("operator7", "operator7")
         self.assertEqual(self.url_open("/scidecs_machine/program/%d" % self.gateway.id).status_code, 404)

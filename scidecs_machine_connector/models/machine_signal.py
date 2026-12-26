@@ -24,12 +24,14 @@ class MachineSignal(models.Model):
     protocol = fields.Selection(related="connection_id.protocol")
     company_id = fields.Many2one(related="machine_id.company_id", store=True, index=True)
     address = fields.Char(required=True, help="Modbus: the number from the manual, such as 40001, or holding:0. One bit of a register: 40001.3\n"
-                          "OPC UA: the node ID, such as ns=2;s=Line1.Temperature\nSimulator: 1.running, 1.good, 1.temperature")
+                          "Siemens S7: DB10.DBW4, DB10.DBD8, DB10.DBX0.3, M10.2 or IW64\n"
+                          "OPC UA: the node ID, such as ns=2;s=Line1.Temperature\nMQTT: the topic, such as plant/line1/speed. Inside a JSON message: plant/line1/state#motor.speed\nSimulator: 1.running, 1.good, 1.temperature")
     unit = fields.Integer("Device Number", help="Only if it differs from the connection, for several devices on one line.")
     data_type = fields.Selection([
         ("auto", "Automatic"), ("bool", "On/off"), ("int16", "16-bit, signed"), ("uint16", "16-bit, unsigned"), ("int32", "32-bit, signed"),
         ("uint32", "32-bit, unsigned"), ("float32", "32-bit, decimal"), ("int64", "64-bit, signed"), ("uint64", "64-bit, unsigned"), ("float64", "64-bit, decimal"),
-    ], "Number Format", default="auto", required=True, help="Only for Modbus registers. The manual of the device names it. Automatic means 16-bit, unsigned.")
+    ], "Number Format", default="auto", required=True, help="Modbus: the manual of the device names it. Automatic means 16-bit, unsigned.\n"
+        "Siemens S7: INT is 16-bit signed, WORD 16-bit unsigned, DINT 32-bit signed, REAL 32-bit decimal, LREAL 64-bit decimal. Automatic works for bits, bytes and INT.")
     role = fields.Selection([
         ("measure", "Measurement"), ("running", "Running"), ("fault", "Fault"), ("good", "Good pieces counter"), ("reject", "Rejected pieces counter"),
     ], "Used As", required=True, default="measure")
@@ -87,6 +89,16 @@ class MachineSignal(models.Model):
                     addressing.parse(address)
                 except ValueError as error:
                     raise ValidationError("%s: %s" % (signal.name, error)) from error
+            elif protocol == "s7":
+                try:
+                    addressing.s7_code(addressing.parse_s7(address)[4], signal.data_type)
+                except ValueError as error:
+                    raise ValidationError("%s: %s" % (signal.name, error)) from error
+            elif protocol == "mqtt":
+                try:
+                    addressing.parse_mqtt(address)
+                except ValueError as error:
+                    raise ValidationError("%s: %s" % (signal.name, error)) from error
             elif protocol == "opcua" and not re.fullmatch(r"(ns=\d+;)?[isgb]=.+", address):
                 raise ValidationError(self.env._("%s: an OPC UA node ID looks like ns=2;s=Line1.Temperature", signal.name))
             elif protocol == "simulator" and simulator.value(address, 0) is None:
@@ -124,7 +136,7 @@ class MachineSignal(models.Model):
         return super().write(vals)
 
     def _program_settings(self):
-        kind = "bool" if self.data_type == "bool" else "uint16" if self.data_type == "auto" else self.data_type
+        kind = "uint16" if self.data_type == "auto" and self.connection_id.protocol not in ("s7", "mqtt") else self.data_type
         data = {"id": self.id, "name": self.name, "address": self.address.strip(), "type": kind}
         if self.unit:
             data["unit"] = self.unit
