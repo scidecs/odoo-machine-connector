@@ -2,7 +2,7 @@ SCIDECS MACHINE CONNECTOR - FACTORY PROGRAM
 
 What it is
   A small program for one PC in the factory. It reads PLCs, meters and SCADA systems and sends the readings to Odoo.
-  It only reads. It has no code that writes to a machine, and it opens no port on this PC.
+  It only reads. It never sends a write command to a machine, and it opens no port on this PC.
 
 What it needs
   Windows 10 or later, or Linux, with Python 3.9 or later. The PC must reach the machines and your Odoo address.
@@ -32,6 +32,11 @@ Siemens S7
   S7-300, 400, 1200 and 1500 over the network. On an S7-1200 or S7-1500, two settings in TIA Portal are needed:
   allow PUT/GET access under Protection, and turn off Optimized block access for each data block you want to read.
   PUT/GET has no password. Anyone in the same network can then use it, so keep the PLC in its own network.
+
+Allen-Bradley
+  ControlLogix, CompactLogix and Micro800 by tag name. A tag can be read if its External Access is Read/Write or Read Only.
+  SLC 500 and MicroLogix by data file address, such as N7:0. They need a model with its own Ethernet port.
+  The program only reads. EtherNet/IP has no password, so keep the controller in its own network.
 
 MQTT
   The program only listens. If your broker uses its own certificate, save the CA as broker_ca.pem in this folder.

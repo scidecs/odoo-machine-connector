@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 {
     "name": "PLC Machine Connector",
-    "summary": "Read PLCs, meters and SCADA into Odoo over Modbus, OPC UA, Siemens S7 and MQTT",
+    "summary": "Read PLCs, meters and SCADA into Odoo over Modbus, OPC UA, Siemens S7, Allen-Bradley and MQTT",
     "description": """
 PLC Machine Connector
 =====================
-Read PLCs, meters and SCADA into Odoo over Modbus, OPC UA, Siemens S7 and MQTT. Free, for Odoo 17, 18, 19 and 20, Community and Enterprise.
+Read PLCs, meters and SCADA into Odoo over Modbus, OPC UA, Siemens S7, Allen-Bradley and MQTT. Free, for Odoo 17, 18, 19 and 20, Community and Enterprise.
 """,
-    "version": "20.0.2.0.0",
+    "version": "20.0.3.0.0",
     "category": "Manufacturing",
     "author": "Scidecs",
     "maintainer": "Scidecs",

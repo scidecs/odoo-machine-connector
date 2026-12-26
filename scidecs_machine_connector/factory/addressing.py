@@ -95,6 +95,45 @@ def s7_code(letter, data_type):
     return registers * 2, code
 
 
+# ------------------------------------------------------------------ Allen-Bradley
+def parse_logix(address):
+    """The tag name for ControlLogix, CompactLogix and Micro800, checked and without spaces."""
+    text = re.sub(r"\s+", "", str(address or ""))
+    name, index = r"[A-Za-z_]\w{0,39}", r"(?:\[\d{1,9}(?:,\d{1,9}){0,2}\])?"
+    match = re.fullmatch(r"(?:Program:%s\.)?%s(?::\w{1,40})*%s(?:\.%s%s)*(?:\.(\d{1,2}))?" % (name, name, index, name, index), text, re.ASCII | re.IGNORECASE)
+    if not match or (match.group(1) and int(match.group(1)) > 63):
+        raise ValueError("Use the tag name from the controller, such as Line1_Speed, Counts[3], Motor.Current, Status.5 for one bit, "
+                         "or Program:MainProgram.Speed.")
+    return text
+
+
+SLC_WORDS = {"T": ("ACC", "PRE", "EN", "TT", "DN"), "C": ("ACC", "PRE", "CU", "CD", "DN", "OV", "UN", "UA")}
+
+
+def parse_slc(address):
+    """The address for SLC 500 and MicroLogix in its long form: B3/17 becomes B3:1/1 and T4:0/DN becomes T4:0.DN."""
+    text = re.sub(r"\s+", "", str(address or "")).upper()
+    wrong = ValueError("Use a data file address such as N7:0, F8:2, B3:1/4, T4:0.ACC, C5:0.ACC, I:1/3 or S:1/15.")
+    match = re.fullmatch(r"B(\d{1,3})/(\d{1,4})", text)
+    if match:
+        text = "B%s:%d/%d" % (match.group(1), int(match.group(2)) // 16, int(match.group(2)) % 16)
+    match = re.fullmatch(r"([TC])(\d{1,3}):(\d{1,3})[./]([A-Z]{2,3})", text)
+    if match:
+        kind, number, element, word = match.groups()
+        if word not in SLC_WORDS[kind] or not 3 <= int(number) <= 255 or int(element) > 255:
+            raise wrong
+        return "%s%s:%s.%s" % match.groups()
+    match = re.fullmatch(r"(?:([NBFL])(\d{1,3})|(S)2?|([IO])[01]?):(\d{1,3})(?:\.(\d{1,3}))?(?:/(\d{1,2}))?", text)
+    if not match:
+        raise wrong
+    kind, number, status, side, element, word, bit = match.groups()
+    if (number and not 3 <= int(number) <= 255) or int(element) > 255 or (word and (not side or int(word) > 255)):
+        raise wrong
+    if bit and (int(bit) > 15 or kind in ("F", "L")):
+        raise ValueError("A bit goes from 0 to 15, and only in files of 16-bit words, such as N7:0/3 or B3:1/4.")
+    return "%s:%s%s%s" % (kind + number if kind else status or side, element, "." + word if word else "", "/" + bit if bit else "")
+
+
 # ------------------------------------------------------------------ MQTT
 def parse_mqtt(address):
     """(topic, place inside the message) of "plant/line1/speed" or "plant/line1/state#motor.speed"."""
