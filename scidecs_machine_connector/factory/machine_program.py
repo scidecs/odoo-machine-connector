@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 
 import drivers
 
-VERSION = "2.0.0"
+VERSION = "3.0.0"
 HERE = pathlib.Path(__file__).resolve().parent
 BATCH = 2000            # readings in one message
 REPEAT = 60             # an unchanged value is sent again after this many seconds

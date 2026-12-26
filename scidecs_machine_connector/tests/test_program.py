@@ -109,6 +109,24 @@ class TestReceive(MachineCase):
         self.gateway.program_version = "2.0.0"
         self.assertFalse(plc.program_note)
 
+    def test_allen_bradley_settings(self):
+        plc = self.env["machine.connection"].create({"name": "AB", "gateway_id": self.gateway.id, "protocol": "ab", "host": "10.0.0.6"})
+        self.assertEqual((plc.port, plc.ab_controller, plc.ab_slot), (44818, "logix", 0))
+        speed = self.signal("Speed", "Program:Main.Speed[3]", "measure", connection_id=plc.id)
+        row = next(c for c in self.gateway._program_settings()["connections"] if c["id"] == plc.id)
+        self.assertEqual({k: row[k] for k in ("host", "port", "controller", "slot")}, {"host": "10.0.0.6", "port": 44818, "controller": "logix", "slot": 0})
+        self.assertEqual([(s["address"], s["type"]) for s in row["signals"]], [("Program:Main.Speed[3]", "auto")])
+        for record, values in ((plc, {"ab_slot": 32}), (plc, {"host": ""}), (plc, {"ab_controller": "slc"}), (speed, {"address": "N7:0/1"}), (speed, {"address": "40001"})):
+            with self.assertRaises(ValidationError, msg=str(values)), self.cr.savepoint():
+                record.write(values)
+        speed.unlink()
+        plc.ab_controller = "slc"
+        self.signal("Count", "C5:0.ACC", "good", connection_id=plc.id)
+        self.gateway.program_version = "2.0.0"
+        self.assertIn("2.0.0", plc.program_note)
+        self.gateway.program_version = "3.0.0"
+        self.assertFalse(plc.program_note)
+
     def test_signal_list_of_a_server(self):
         self.signal("x", "40020", "measure")
         server = self.env["machine.connection"].create({"name": "SCADA", "gateway_id": self.gateway.id, "protocol": "opcua", "endpoint": "opc.tcp://10.0.0.9:4840"})
