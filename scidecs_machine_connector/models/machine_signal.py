@@ -25,6 +25,7 @@ class MachineSignal(models.Model):
     company_id = fields.Many2one(related="machine_id.company_id", store=True, index=True)
     address = fields.Char(required=True, help="Modbus: the number from the manual, such as 40001, or holding:0. One bit of a register: 40001.3\n"
                           "Siemens S7: DB10.DBW4, DB10.DBD8, DB10.DBX0.3, M10.2 or IW64\n"
+                          "Allen-Bradley: the tag name, such as Line1_Speed, Counts[3] or Program:MainProgram.Speed. SLC 500 and MicroLogix: N7:0, F8:2, B3:1/4 or C5:0.ACC\n"
                           "OPC UA: the node ID, such as ns=2;s=Line1.Temperature\nMQTT: the topic, such as plant/line1/speed. Inside a JSON message: plant/line1/state#motor.speed\nSimulator: 1.running, 1.good, 1.temperature")
     unit = fields.Integer("Device Number", help="Only if it differs from the connection, for several devices on one line.")
     data_type = fields.Selection([
@@ -94,6 +95,11 @@ class MachineSignal(models.Model):
                     addressing.s7_code(addressing.parse_s7(address)[4], signal.data_type)
                 except ValueError as error:
                     raise ValidationError("%s: %s" % (signal.name, error)) from error
+            elif protocol == "ab":
+                try:
+                    (addressing.parse_slc if signal.connection_id.ab_controller == "slc" else addressing.parse_logix)(address)
+                except ValueError as error:
+                    raise ValidationError("%s: %s" % (signal.name, error)) from error
             elif protocol == "mqtt":
                 try:
                     addressing.parse_mqtt(address)
@@ -136,7 +142,7 @@ class MachineSignal(models.Model):
         return super().write(vals)
 
     def _program_settings(self):
-        kind = "uint16" if self.data_type == "auto" and self.connection_id.protocol not in ("s7", "mqtt") else self.data_type
+        kind = "uint16" if self.data_type == "auto" and self.connection_id.protocol not in ("s7", "ab", "mqtt") else self.data_type
         data = {"id": self.id, "name": self.name, "address": self.address.strip(), "type": kind}
         if self.unit:
             data["unit"] = self.unit
