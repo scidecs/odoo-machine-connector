@@ -1,6 +1,6 @@
 # PLC Machine Connector
 
-Read PLCs, meters and SCADA into Odoo over Modbus and OPC UA. Free, LGPL-3, for Odoo 17, 18, 19 and 20, Community and Enterprise.
+Read PLCs, meters and SCADA into Odoo over Modbus, OPC UA, Siemens S7 and MQTT. Free, LGPL-3, for Odoo 17, 18, 19 and 20, Community and Enterprise.
 Published by [Scidecs](https://www.scidecs.com).
 
 It has two parts: this Odoo module, and a small **factory program** for one PC near the machines. The program reads the
@@ -10,7 +10,7 @@ machines and calls Odoo. Odoo never calls the factory, so no port has to be open
 
 | | |
 |---|---|
-| Hardware | Modbus TCP, Modbus RTU (serial, RS-485), OPC UA, your own driver, and a simulator |
+| Hardware | Modbus TCP, Modbus RTU (serial, RS-485), OPC UA, Siemens S7 (300, 400, 1200, 1500), MQTT, your own driver, and a simulator |
 | Machine status | Running, stopped, fault or no contact, from bits, status words or limits |
 | Stops | Start, end and duration by themselves. A person adds the reason, which becomes a time loss of the Odoo work center |
 | Production counts | Good and rejected pieces per day and work order, sent to the manufacturing order when a person confirms |
@@ -25,10 +25,23 @@ Try it without hardware: *Machines > Configuration > Add Sample Machines*.
 
 1. *Machines > Configuration > Factory Programs*: create one, press **Download Program** and **New Access Key**.
 2. Unpack it on a Windows or Linux PC with Python 3.9 or later. Run `start.bat`, or `python3 machine_program.py setup`.
-3. Add connections and signals in Odoo. For OPC UA, **Get Signal List** shows what the server offers.
+3. Add connections and signals in Odoo. For OPC UA and MQTT, **Get Signal List** shows what the server or broker offers.
 4. Say what each signal is used as: running, fault, good pieces, rejected pieces or measurement.
 
 Addresses are typed as in the manual (`40001`, `30010.3`) or as `holding:0`. OPC UA uses node IDs such as `ns=2;s=Line1.Speed`.
+Siemens S7 uses `DB10.DBW4`, `DB10.DBX0.3`, `M10.2` or `IW64`; for 64-bit values type the first byte, `DB10.DBB8`. MQTT uses the
+topic, `plant/line1/speed`, and `plant/line1/state#motor.speed` for a value inside a JSON message.
+
+**S7-1200 and S7-1500** need PUT/GET access allowed under Protection, and *Optimized block access* turned off for each data block
+you read. PUT/GET has no password, so keep the PLC in its own network.
+
+**MQTT** brokers keep the last message of a machine that is off. After 10 minutes without a new one, a value counts as not
+readable. Change the time at the connection, or enter 0 for devices that only send changes.
+
+## Update
+
+Update the app in Odoo, download the factory program again and unpack it over the old folder. The access key, passwords and
+waiting readings stay. An older program goes on working, but can't read the types that are new.
 
 ## Add your own hardware
 
@@ -49,14 +62,14 @@ doesn't change.
 ## Security
 
 Each program has its own access key. Odoo stores only a fingerprint of it. A key reaches the settings and readings of that
-program and nothing else. Odoo addresses must use https, except on a private network. OPC UA passwords stay on the factory
-PC, and a changed server certificate is refused. Keep PLCs off the internet, and keep emergency stops and interlocks in
+program and nothing else. Odoo addresses must use https, except on a private network. OPC UA and MQTT passwords stay on the factory
+PC, and a changed OPC UA server certificate is refused. Keep PLCs off the internet, and keep emergency stops and interlocks in
 the PLC or safety relay.
 
 ## Limits
 
-Read only. No Siemens S7, EtherNet/IP or MQTT driver yet; many of these controllers can be read through OPC UA or Modbus.
-Readings arrive in seconds, not milliseconds. Tested against independent Modbus and OPC UA server software, **not yet with
+Read only. No EtherNet/IP, LOGO!, S7-200 or Sparkplug B.
+Readings arrive in seconds, not milliseconds. Tested against independent Modbus, OPC UA, S7 (Snap7) and MQTT (Mosquitto, aMQTT) software, **not yet with
 a real PLC**, and not on Enterprise.
 
 ## Roles
@@ -68,7 +81,7 @@ a real PLC**, and not on Enterprise.
 
 The source is in Odoo 19 form. `python3 scripts/make_series.py <17|18|19|20> <folder>` writes the module for one version.
 Version differences are in `models/compat.py`. Keep `security/ir.access.csv` (Odoo 20) in step with
-`ir.model.access.csv` and `ir_rule_data.xml`. Tests of the factory program: `pip install asyncua pymodbus pyserial`, then
+`ir.model.access.csv` and `ir_rule_data.xml`. Tests of the factory program: `pip install asyncua pymodbus pyserial paho-mqtt amqtt "python-snap7==2.0.2"`, then
 `factory_tests/run.sh`.
 
 ## Usage reporting and update alerts

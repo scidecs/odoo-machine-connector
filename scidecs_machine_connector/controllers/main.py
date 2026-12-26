@@ -77,6 +77,7 @@ class MachineProgram(http.Controller):
                 if name.endswith((".bat", ".txt")):
                     data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
                 pack.writestr("ScidecsMachine/" + name, data)
-            pack.writestr("ScidecsMachine/config.json", json.dumps({"url": gateway.get_base_url(), "database": request.db, "key": ""}, indent=2))
+            # Not named config.json: unpacking an update over the old folder must not remove the saved access key
+            pack.writestr("ScidecsMachine/odoo_address.json", json.dumps({"url": gateway.get_base_url(), "database": request.db}, indent=2))
         return request.make_response(out.getvalue(), headers=[
             ("Content-Type", "application/zip"), ("Content-Disposition", 'attachment; filename="ScidecsMachine.zip"')])
