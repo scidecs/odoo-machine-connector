@@ -640,7 +640,7 @@ AB_SERVER = os.environ.get("AB_SERVER")
 class TestAbServerLogix(LogixCases, unittest.TestCase):
     put = {"Good[0]": 70001, "Heat[2]": 64.5, "Small[0]": -5, "Speed[1]": -300, "Big[0]": 2 ** 40, "Wide[0]": 0.125, "Flags[33]": True, "Grid[1,2]": 12}
     values = dict(put, **{"Good[0].0": 1, "Good[0].1": 0, "Heat[0]": 0, "Flags[32]": 0, "Flags[1]": 0, "Many[150]": 0})
-    lists = {"Good[0]": 70001.0, "Heat[0]": 0.0, "Big[0]": float(2 ** 40)}
+    lists = {"Good[0]": 70001.0, "Heat[0]": 0.0, "Big": float(2 ** 40)}
     wrong = {"Nope": "", "Good[70]": "", "Flags": "list of bits", "Text[0]": ""}
     plc, path = "ControlLogix", ["--path=1,0"]
     tags = ["Good:DINT[2]", "Heat:REAL[4]", "Small:SINT[1]", "Speed:INT[3]", "Big:LINT[1]", "Wide:LREAL[1]", "Flags:BOOL[64]", "Grid:DINT[3,4]", "Many:DINT[200]", "Text:STRING[2]"]
