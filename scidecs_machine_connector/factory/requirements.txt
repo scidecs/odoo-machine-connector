@@ -1,5 +1,7 @@
-# Modbus TCP needs nothing from this list.
+# Modbus TCP and Siemens S7 need nothing from this list.
 # OPC UA:
 asyncua>=1.1,<4
+# MQTT:
+paho-mqtt>=2,<3
 # Modbus over a serial line (RS-485):
 pyserial>=3.5,<4
