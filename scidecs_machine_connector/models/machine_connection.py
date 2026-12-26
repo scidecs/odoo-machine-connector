@@ -6,6 +6,12 @@ from odoo import api, fields, models
 from odoo.exceptions import UserError, ValidationError
 
 MODBUS = ("modbus_tcp", "modbus_rtu")
+NETWORK = ("modbus_tcp", "s7", "mqtt")  # reached by address and port
+FIRST_VERSION = {"s7": 2, "mqtt": 2}    # the factory program that can read it
+
+
+def usual_port(connection):
+    return 102 if connection.protocol == "s7" else (8883 if connection.mqtt_tls else 1883) if connection.protocol == "mqtt" else 502
 
 
 class MachineConnection(models.Model):
@@ -20,10 +26,18 @@ class MachineConnection(models.Model):
     company_id = fields.Many2one(related="gateway_id.company_id", store=True, index=True)
     protocol = fields.Selection([
         ("modbus_tcp", "Modbus TCP"), ("modbus_rtu", "Modbus RTU (serial line)"), ("opcua", "OPC UA"),
-        ("simulator", "Simulator"), ("other", "Own driver"),
+        ("s7", "Siemens S7"), ("mqtt", "MQTT"), ("simulator", "Simulator"), ("other", "Own driver"),
     ], "Type", required=True, default="modbus_tcp")
-    host = fields.Char("IP Address", help="Address of the device in the factory network, for example 192.168.1.20.")
-    port = fields.Integer(default=502)
+    host = fields.Char("Address", help="IP address or name of the device or MQTT broker in the factory network, for example 192.168.1.20.")
+    port = fields.Integer(compute="_compute_port", store=True, readonly=False, precompute=True,
+                          help="Usually 502 for Modbus TCP, 102 for Siemens S7, 1883 for MQTT and 8883 for encrypted MQTT.")
+    rack = fields.Integer(help="Almost always 0.")
+    slot = fields.Integer(default=1, help="S7-1200 and S7-1500: 1. S7-300: 2. S7-400: see the hardware configuration.")
+    mqtt_tls = fields.Boolean("Encrypted (TLS)", help="If the broker uses its own certificate, save the CA as broker_ca.pem in the folder of the factory program.")
+    mqtt_silence = fields.Float("Value Too Old After (minutes)", default=10.0, digits=(6, 1), help="A broker keeps the last message, even if the machine is off. "
+                                "Without a new message for this long, the value counts as not readable. 0 means never, for devices that only send changes.")
+    mqtt_base = fields.Char("List Topics Below", help="Only for Get Signal List, for example plant/line1. Empty lists every topic of the broker.")
+    program_note = fields.Char(compute="_compute_program_note")
     unit = fields.Integer("Device Number", default=1, help="Also called unit ID, slave ID or station. A signal can have its own number when several devices share one line.")
     serial_port = fields.Char(help="COM3 on Windows, /dev/ttyUSB0 on Linux.")
     baudrate = fields.Selection([(str(b), str(b)) for b in (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200)], "Speed", default="9600")
@@ -53,13 +67,32 @@ class MachineConnection(models.Model):
         for connection in self:
             connection.signal_count = len(connection.signal_ids)
 
-    @api.constrains("protocol", "host", "port", "unit", "serial_port", "endpoint", "driver", "poll_seconds", "timeout_seconds")
+    @api.depends("protocol", "mqtt_tls")
+    def _compute_port(self):
+        for connection in self:
+            if connection.port in (False, 0, 502, 102, 1883, 8883):  # a port someone chose stays
+                connection.port = usual_port(connection)
+
+    @api.depends("protocol", "gateway_id.program_version")
+    def _compute_program_note(self):
+        for connection in self:
+            version = connection.gateway_id.program_version or ""
+            need, major = FIRST_VERSION.get(connection.protocol, 0), version.split(".")[0]
+            connection.program_note = need and major.isdigit() and int(major) < need and _(
+                "The factory program is version %(old)s and can't read this type yet. Download it again and unpack it over the old folder.",
+                old=version) or False
+
+    @api.constrains("protocol", "host", "port", "unit", "serial_port", "endpoint", "driver", "poll_seconds", "timeout_seconds", "rack", "slot", "mqtt_silence", "mqtt_base")
     def _check_settings(self):
         for c in self:
-            if c.protocol == "modbus_tcp" and not (c.host or "").strip():
-                raise ValidationError(_("Enter the IP address of the device."))
-            if c.protocol == "modbus_tcp" and not 1 <= c.port <= 65535:
-                raise ValidationError(_("The port is a number from 1 to 65535. Modbus TCP normally uses 502."))
+            if c.protocol in NETWORK and not re.fullmatch(r"[^\s/]+", (c.host or "").strip()):
+                raise ValidationError(_("Enter the address of the device, such as 192.168.1.20, without http:// or mqtt://."))
+            if c.protocol in NETWORK and not 1 <= c.port <= 65535:
+                raise ValidationError(_("The port is a number from 1 to 65535. This type normally uses %s.", usual_port(c)))
+            if c.protocol == "s7" and not (0 <= c.rack <= 7 and 0 <= c.slot <= 31):
+                raise ValidationError(_("The rack goes from 0 to 7 and the slot from 0 to 31."))
+            if c.protocol == "mqtt" and (c.mqtt_silence < 0 or re.search(r"[+#]", c.mqtt_base or "")):
+                raise ValidationError(_("Enter no negative minutes, and a topic without + or #."))
             if c.protocol in MODBUS and not 0 <= c.unit <= 255:
                 raise ValidationError(_("The device number goes from 0 to 255."))
             if c.protocol == "modbus_rtu" and not (c.serial_port or "").strip():
@@ -97,15 +130,20 @@ class MachineConnection(models.Model):
             data.update(serial_port=self.serial_port.strip(), baudrate=int(self.baudrate or 9600), parity=self.parity or "N", stopbits=int(self.stopbits or 1))
         elif self.protocol == "opcua":
             data.update(endpoint=self.endpoint.strip(), security=self.security or "none", username=(self.username or "").strip())
+        elif self.protocol == "s7":
+            data.update(host=self.host.strip(), port=self.port, rack=self.rack, slot=self.slot)
+        elif self.protocol == "mqtt":
+            data.update(host=self.host.strip(), port=self.port, tls=self.mqtt_tls, username=(self.username or "").strip(),
+                        silence=round(self.mqtt_silence * 60), base=(self.mqtt_base or "").strip())
         elif self.protocol == "other":
             data.update(driver=self.driver, options=self._options())
         data["signals"] = [s._program_settings() for s in self.signal_ids.filtered(lambda s: s.active and s.machine_id.active).sorted("id")]
         return data
 
-    # ------------------------------------------------------------------ signal list of an OPC UA server
+    # ------------------------------------------------------------------ signal list of an OPC UA server or MQTT broker
     def action_find(self):
         self.ensure_one()
-        if self.protocol == "opcua" and not self.gateway_id.last_seen:
+        if self.protocol in ("opcua", "mqtt") and not self.gateway_id.last_seen:
             raise UserError(_("Start the factory program first. It fetches the list from the server."))
         self.write({"find_requested": True, "find_note": _("Asked at %s. The list appears here within a minute.",
                                                                     fields.Datetime.context_timestamp(self, fields.Datetime.now()).strftime("%H:%M"))})
@@ -149,7 +187,7 @@ class MachineFound(models.Model):
     connection_id = fields.Many2one("machine.connection", required=True, ondelete="cascade", index=True)
     company_id = fields.Many2one(related="connection_id.company_id", store=True)
     name = fields.Char("Place and Name", readonly=True)
-    address = fields.Char("Node ID", readonly=True)
+    address = fields.Char(readonly=True)
     kind = fields.Char("Type", readonly=True)
     value = fields.Char("Value When Listed", readonly=True)
     added = fields.Boolean(readonly=True)
