@@ -767,7 +767,7 @@ class AllenBradley(Driver):
         for i in range(0, len(rows), 100):
             part = rows[i:i + 100]
             for name, kind, _count in part:
-                self.plc.KnownTags.setdefault(re.sub(r"\[0(,0)*\]$", "", name), (kind, 0))
+                self.plc.KnownTags.setdefault(re.sub(r"\[0(,0)*\]$", "", name), (kind, self.plc.CIPTypes[kind][0]))
             values = self._read_logix([r[0] for r in part])
             for name, kind, count in part:
                 if isinstance(values[name], float):

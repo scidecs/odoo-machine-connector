@@ -617,9 +617,10 @@ class LogixCases(AbCases):
 
     def test_find(self):
         if self.lists:
-            found = {f["address"]: f["value"] for f in self.driver().find()}
+            d = self.driver()
+            found = {f["address"]: f["value"] for f in d.find()}
             for address, value in self.lists.items():
-                self.assertEqual(found.get(address), value, address)
+                self.assertEqual(found.get(address), value, "%s in %s, read alone: %s" % (address, found, self.ask(address, driver=d)))
 
 
 class TestAbCpppo(LogixCases, unittest.TestCase):
@@ -704,11 +705,20 @@ class TestAbServerSlc(AbCases, unittest.TestCase):
         return [AB_SERVER, "--plc=" + self.plc, "--port=%d" % self.port, *more, "--tag=N7[10]", "--tag=F8[4]", "--tag=L19[3]", "--tag=B3[4]"]
 
     def fill(self):
+        """With write packets of our own (function AA), since the library's own ones only fit 16-bit values."""
         import pycomm3
+        from pycomm3.packets import SendUnitDataRequestPacket
         with pycomm3.SLCDriver("127.0.0.1:%d" % self.port) as plc:
-            plc._cfg["cip_path"] = []  # the simulator is a controller without a slot in its path
-            for address, value in self.put.items():
-                self.assertFalse(plc.write((address, value)).error, address)
+            plc._cfg.update({"cip_path": [], "extended forward open": False, "connection_size": 500})  # this simulator has no slot in its path
+            self.assertTrue(plc._forward_open())
+            for number, (address, value) in enumerate(self.put.items(), 1):
+                name, element = address.split(":")
+                kind, code = {"N": (0x89, "<h"), "B": (0x85, "<h"), "F": (0x8A, "<f"), "L": (0x91, "<i")}[name[0]]
+                data = struct.pack(code, value)
+                packet = SendUnitDataRequestPacket(plc._sequence)
+                packet.add(b"\x4b\x02\x20\x67\x24\x01\x07" + bytes(6) + b"\x0f\x00" + struct.pack("<H", number) + b"\xaa"
+                           + bytes([len(data), int(name[1:]), kind, int(element), 0]) + data)
+                plc.send(packet)
 
     def test_reader_never_writes(self):
         d, asked = self.driver(), []
