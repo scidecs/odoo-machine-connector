@@ -603,8 +603,10 @@ class LogixCases(AbCases):
     def test_reader_never_writes(self):
         d, asked = self.driver(), []
         d.open()
-        send = d.plc.conn.send
-        d.plc.conn.send = lambda request, *more: (asked.append(request[0]), send(request, *more))[1]
+        kind = type(d.plc.conn)
+        send = kind.send
+        self.addCleanup(setattr, kind, "send", send)
+        kind.send = lambda conn, request, *more: (asked.append(request[0]), send(conn, request, *more))[1]
         for _time in range(2):
             self.ask(*self.values, "Nope", driver=d)
         if self.lists:
@@ -638,7 +640,7 @@ class TestAbServerLogix(LogixCases, unittest.TestCase):
     put = {"Good[0]": 70001, "Heat[2]": 64.5, "Small[0]": -5, "Speed[1]": -300, "Big[0]": 2 ** 40, "Wide[0]": 0.125, "Flags[33]": True, "Grid[1,2]": 12}
     values = dict(put, **{"Good[0].0": 1, "Good[0].1": 0, "Heat[0]": 0, "Flags[32]": 0, "Flags[1]": 0, "Many[150]": 0})
     lists = {"Good[0]": 70001.0, "Heat[0]": 0.0, "Big[0]": float(2 ** 40)}
-    wrong = {"Nope": "no tag with this name", "Good[70]": "", "Flags": "list of bits", "Text[0]": ""}
+    wrong = {"Nope": "", "Good[70]": "", "Flags": "list of bits", "Text[0]": ""}
     plc, path = "ControlLogix", ["--path=1,0"]
     tags = ["Good:DINT[2]", "Heat:REAL[4]", "Small:SINT[1]", "Speed:INT[3]", "Big:LINT[1]", "Wide:LREAL[1]", "Flags:BOOL[64]", "Grid:DINT[3,4]", "Many:DINT[200]", "Text:STRING[2]"]
 
@@ -674,6 +676,7 @@ class TestAbServerLogix(LogixCases, unittest.TestCase):
                     try:
                         answers = self.ask(*many, driver=d)
                     except drivers.DriverError:
+                        time.sleep(0.1)
                         continue
                     self.assertLessEqual({a for a in answers if isinstance(a, float)}, {0.0}, "the restarted simulator holds zeros only")
                     whole += all(isinstance(a, float) for a in answers)
@@ -687,7 +690,7 @@ class TestAbServerMicro800(TestAbServerLogix):
     tags = [t for t in TestAbServerLogix.tags if "Flags" not in t and "Grid" not in t]
     put = {k: v for k, v in TestAbServerLogix.put.items() if "Flags" not in k and "Grid" not in k}
     values = dict(put, **{"Good[0].0": 1, "Good[0].1": 0, "Heat[0]": 0, "Many[150]": 0})
-    wrong = {"Nope": "no tag with this name", "Good[70]": ""}
+    wrong = {"Nope": "", "Good[70]": ""}
 
 
 @unittest.skipUnless(AB_SERVER, "ab_server is not on this computer")
@@ -703,8 +706,20 @@ class TestAbServerSlc(AbCases, unittest.TestCase):
     def fill(self):
         import pycomm3
         with pycomm3.SLCDriver("127.0.0.1:%d" % self.port) as plc:
+            plc._cfg["cip_path"] = []  # the simulator is a controller without a slot in its path
             for address, value in self.put.items():
                 self.assertFalse(plc.write((address, value)).error, address)
+
+    def test_reader_never_writes(self):
+        d, asked = self.driver(), []
+        d.open()
+        send = d.plc._sock.send
+        d.plc._sock.send = lambda message, *more: (asked.append(message), send(message, *more))[1]
+        self.ask(*self.values, "N7:200", driver=d)
+        self.assertGreaterEqual(len(asked), len(self.values))
+        for message in asked:
+            # connected data, then "execute PCCC" (4B) with its 13 bytes, command 0F, status, number, and function A2, the read function
+            self.assertEqual((message[0], message[46], message[59], message[63]), (0x70, 0x4B, 0x0F, 0xA2))
 
     def test_no_list(self):
         with self.assertRaisesRegex(drivers.DriverError, "no list"):

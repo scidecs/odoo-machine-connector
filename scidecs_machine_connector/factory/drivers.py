@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""How each kind of connection is read. This program only reads: there is no code in it that writes to a machine.
+"""How each kind of connection is read. This program only reads: it never calls a function that writes to a machine.
 
 A driver has open(), read(signals) and close(). See my_drivers/example.py for adding another kind of hardware.
 """
@@ -631,6 +631,12 @@ class AllenBradley(Driver):
         plc._sock = type("WholePackets", (Socket,), {"receive": lambda self, timeout=0: eip_packet(self.sock)})(self.timeout)
         try:
             good = plc.open()
+            if good:  # some controllers want the slot in the path, others no path at all; none of them takes large packets
+                plc._cfg.update({"extended forward open": False, "connection_size": 500})
+                good = plc._forward_open()
+                if not good:
+                    plc._cfg["cip_path"] = []
+                    good = plc._forward_open()
         except Exception as error:
             self._drop(plc.close)
             raise DriverError("No connection to %s port %d." % (self.host, self.port)) from error
@@ -707,7 +713,7 @@ class AllenBradley(Driver):
                                    "starts with Program: and the program name.")
             if answer.Status == "Privilege violation":
                 return DriverError("The controller doesn't allow reading this tag.")
-            return DriverError("The controller can't read this tag: %s. For an array, check the number in brackets." % answer.Status)
+            return DriverError("The controller can't read this tag: %s. Check the name and, for an array, the number in brackets." % answer.Status)
         kind = self.plc.KnownTags.get(parse_tag_name(tag)[1], (0, 0))[0]
         if kind == 0xD3 and self.kind == "micro800":
             return DriverError("DWORD tags can't be read. Copy the value to a UDINT or DINT tag in the program.")
@@ -745,14 +751,15 @@ class AllenBradley(Driver):
         try:
             answer = self.plc.GetTagList()
             listed, status = answer.Value, answer.Status
-        except DriverError:
+        except Exception:  # often the names have arrived, but not how some structure is built
+            listed, status = None, None
+        if status != "Success" or not self.plc.conn.SocketConnected:
+            listed, layouts = self.plc.TagList, self.plc.UDT
             self.close()
-            raise
-        except Exception:  # the names are there, but the library couldn't read how some structure is built
-            listed, status = self.plc.TagList, "Success"
-        if not self.plc.conn.SocketConnected or status != "Success":
-            self.close()
-            raise DriverError("The controller didn't send its list of tags. You can still type the tag names.")
+            if not listed:
+                raise DriverError("The controller didn't send its list of tags. You can still type the tag names.")
+            self.open()
+            self.plc.UDT = layouts
         rows = []
         for tag in listed or []:
             self._list(tag, tag.TagName, rows, 0)

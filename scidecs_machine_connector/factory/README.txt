@@ -2,7 +2,7 @@ SCIDECS MACHINE CONNECTOR - FACTORY PROGRAM
 
 What it is
   A small program for one PC in the factory. It reads PLCs, meters and SCADA systems and sends the readings to Odoo.
-  It only reads. It has no code that writes to a machine, and it opens no port on this PC.
+  It only reads. It never sends a write command to a machine, and it opens no port on this PC.
 
 What it needs
   Windows 10 or later, or Linux, with Python 3.9 or later. The PC must reach the machines and your Odoo address.
