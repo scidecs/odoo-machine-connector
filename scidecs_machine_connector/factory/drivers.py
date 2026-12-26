@@ -578,7 +578,7 @@ def eip_packet(sock):
 
 class AllenBradley(Driver):
     """ControlLogix, CompactLogix and Micro800 through pylogix, SLC 500 and MicroLogix through pycomm3. Only their read functions are used."""
-    plc = None
+    plc, end = None, 0.0
 
     def __init__(self, connection, folder):
         super().__init__(connection, folder)
@@ -595,13 +595,18 @@ class AllenBradley(Driver):
             raise DriverError("Allen-Bradley needs the Python package pylogix. Run: pip install pylogix") from error
         plc = pylogix.PLC(self.host, slot=int(self.connection.get("slot") or 0), timeout=self.timeout, Micro800=self.kind == "micro800", port=self.port)
         plc.CIPTypes[0xD2] = (2, "WORD", "<H")  # pylogix takes 4 bytes for this 2-byte type
+        plc.CIPTypes.pop(0, None)  # for a type it doesn't know, pylogix would give the first byte as the value
 
         def receive():
+            if time.time() > self.end:  # pylogix asks for the rest of a value as long as the controller says there is more
+                plc.conn.SocketConnected = False
+                raise DriverError("The controller's answer never ends.")
             try:
                 return eip_packet(plc.conn.Socket)
             except OSError:
                 return None
         plc.conn.receive_data = receive
+        self.end = time.time() + 5 * self.timeout
         try:
             good, reason = plc.conn.connect()
         except Exception as error:  # an answer that isn't EtherNet/IP
@@ -675,10 +680,13 @@ class AllenBradley(Driver):
         return out
 
     def _ask(self, *tags):
+        self.end = time.time() + 5 * self.timeout
         try:
             answers = self.plc.Read(list(tags))
             if len(answers) != len(tags):
                 raise ValueError("answers are missing")
+        except DriverError:
+            raise
         except Exception as error:  # the library stumbles over a value it doesn't know
             self._still_there()
             if len(tags) > 1:
@@ -733,9 +741,13 @@ class AllenBradley(Driver):
             return super().find()
         if not self.plc:
             self.open()
+        self.end = time.time() + 30
         try:
             answer = self.plc.GetTagList()
             listed, status = answer.Value, answer.Status
+        except DriverError:
+            self.close()
+            raise
         except Exception:  # the names are there, but the library couldn't read how some structure is built
             listed, status = self.plc.TagList, "Success"
         if not self.plc.conn.SocketConnected or status != "Success":

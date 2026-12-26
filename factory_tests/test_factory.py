@@ -5,6 +5,7 @@ Allen-Bradley simulators cpppo and ab_server (part of libplctag, named by AB_SER
     pip install asyncua pymodbus pyserial paho-mqtt amqtt "python-snap7==2.0.2" pylogix pycomm3 cpppo && python -m unittest discover -s factory_tests -v
 """
 import asyncio
+import faulthandler
 import http.server
 import json
 import logging
@@ -29,6 +30,8 @@ import machine_program as mp  # noqa: E402
 import simulator  # noqa: E402
 
 logging.disable(logging.CRITICAL)
+if os.environ.get("CI"):  # say where it hangs instead of waiting for the job's time limit
+    faulthandler.dump_traceback_later(400, exit=True)
 
 
 def free_port():
@@ -650,6 +653,15 @@ class TestAbServerLogix(LogixCases, unittest.TestCase):
         d = self.driver()
         for _time in range(2):
             self.assertEqual(self.ask(*("Many[%d]" % i for i in range(200)), driver=d), [0.0] * 200)
+
+    def test_an_answer_that_never_ends(self):
+        self.again("--empty_frag=100000000")
+        begin = time.time()
+        try:
+            self.assertFalse([v for v in self.ask(*self.values, driver=self.driver(timeout=0.5)) if isinstance(v, float)])
+        except drivers.DriverError:
+            pass
+        self.assertLess(time.time() - begin, 60)
 
     def test_trouble_never_gives_a_wrong_value(self):
         many = list(self.values)

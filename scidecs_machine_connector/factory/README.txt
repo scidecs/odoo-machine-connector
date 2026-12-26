@@ -33,6 +33,11 @@ Siemens S7
   allow PUT/GET access under Protection, and turn off Optimized block access for each data block you want to read.
   PUT/GET has no password. Anyone in the same network can then use it, so keep the PLC in its own network.
 
+Allen-Bradley
+  ControlLogix, CompactLogix and Micro800 by tag name. A tag can be read if its External Access is Read/Write or Read Only.
+  SLC 500 and MicroLogix by data file address, such as N7:0. They need a model with its own Ethernet port.
+  The program only reads. EtherNet/IP has no password, so keep the controller in its own network.
+
 MQTT
   The program only listens. If your broker uses its own certificate, save the CA as broker_ca.pem in this folder.
 

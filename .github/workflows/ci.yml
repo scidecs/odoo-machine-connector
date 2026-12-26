@@ -58,7 +58,7 @@ jobs:
           unzip -q ab.zip -d "$RUNNER_TEMP/ab"
           tool=$(find "$RUNNER_TEMP/ab" -name ab_server -type f); chmod +x "$tool"; echo "AB_SERVER=$tool" >> "$GITHUB_ENV"
       - name: Read independent Modbus, OPC UA, S7, Allen-Bradley and MQTT servers
-        run: python -W ignore -m unittest discover -s factory_tests
+        run: python -W ignore -m unittest discover -v -s factory_tests
 
   odoo:
     name: Odoo tests ${{ matrix.series }}
