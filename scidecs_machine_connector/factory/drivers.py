@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""How each kind of connection is read. This program only reads: there is no code in it that writes to a machine.
+"""How each kind of connection is read. This program only reads: it never calls a function that writes to a machine.
 
 A driver has open(), read(signals) and close(). See my_drivers/example.py for adding another kind of hardware.
 """
@@ -562,6 +562,241 @@ class S7(Driver):
         self.sock = None
 
 
+# ---------------------------------------------------------------------------------------------- Allen-Bradley
+def eip_packet(sock):
+    """One whole EtherNet/IP packet. The two libraries would wait forever if the controller hangs up in the middle of one."""
+    data, need = b"", 24
+    while len(data) < need:
+        part = sock.recv(need - len(data))
+        if not part:
+            raise ConnectionError("The controller closed the connection.")
+        data += part
+        if len(data) == 24:
+            need += struct.unpack_from("<H", data, 2)[0]
+    return data
+
+
+class AllenBradley(Driver):
+    """ControlLogix, CompactLogix and Micro800 through pylogix, SLC 500 and MicroLogix through pycomm3. Only their read functions are used."""
+    plc, end = None, 0.0
+
+    def __init__(self, connection, folder):
+        super().__init__(connection, folder)
+        self.kind = connection.get("controller") or "logix"
+        self.host, self.port = connection.get("host"), int(connection.get("port") or 44818)
+
+    def open(self):
+        (self._open_slc if self.kind == "slc" else self._open_logix)()
+
+    def _open_logix(self):
+        try:
+            import pylogix
+        except ImportError as error:
+            raise DriverError("Allen-Bradley needs the Python package pylogix. Run: pip install pylogix") from error
+        plc = pylogix.PLC(self.host, slot=int(self.connection.get("slot") or 0), timeout=self.timeout, Micro800=self.kind == "micro800", port=self.port)
+        plc.CIPTypes[0xD2] = (2, "WORD", "<H")  # pylogix takes 4 bytes for this 2-byte type
+        plc.CIPTypes.pop(0, None)  # for a type it doesn't know, pylogix would give the first byte as the value
+
+        def receive():
+            if time.time() > self.end:  # pylogix asks for the rest of a value as long as the controller says there is more
+                plc.conn.SocketConnected = False
+                raise DriverError("The controller's answer never ends.")
+            try:
+                return eip_packet(plc.conn.Socket)
+            except OSError:
+                return None
+        plc.conn.receive_data = receive
+        self.end = time.time() + 5 * self.timeout
+        try:
+            good, reason = plc.conn.connect()
+        except Exception as error:  # an answer that isn't EtherNet/IP
+            good, reason = False, error
+        if not good:
+            self._drop(plc.Close)
+            if isinstance(reason, OSError):
+                raise DriverError("No connection to %s port %d: %s." % (self.host, self.port, reason.strerror or reason))
+            raise DriverError("The controller refused the connection. Check its type and the slot of the CPU.")
+        self.plc = plc
+
+    def _open_slc(self):
+        try:
+            import logging
+            import pycomm3
+            from pycomm3.socket_ import Socket
+        except ImportError as error:
+            raise DriverError("SLC 500 and MicroLogix need the Python package pycomm3. Run: pip install pycomm3") from error
+        logging.getLogger("pycomm3").setLevel(logging.CRITICAL)  # every problem is shown in Odoo instead
+        plc = pycomm3.SLCDriver("%s:%d" % (self.host, self.port))
+        plc.socket_timeout = self.timeout
+        plc._sock = type("WholePackets", (Socket,), {"receive": lambda self, timeout=0: eip_packet(self.sock)})(self.timeout)
+        try:
+            good = plc.open()
+            if good:  # some controllers want the slot in the path, others no path at all; none of them takes large packets
+                plc._cfg.update({"extended forward open": False, "connection_size": 500})
+                good = plc._forward_open()
+                if not good:
+                    plc._cfg["cip_path"] = []
+                    good = plc._forward_open()
+        except Exception as error:
+            self._drop(plc.close)
+            raise DriverError("No connection to %s port %d." % (self.host, self.port)) from error
+        if not good:
+            self._drop(plc.close)
+            raise DriverError("The controller refused the connection. Check its type.")
+        self.plc = plc
+
+    @staticmethod
+    def _drop(close):
+        try:
+            close()
+        except Exception:  # closing a broken connection may fail in any way
+            pass
+
+    def read(self, signals):
+        out, tags = {}, {}
+        for signal in signals:
+            try:
+                tags.setdefault((addressing.parse_slc if self.kind == "slc" else addressing.parse_logix)(signal["address"]), []).append(signal["id"])
+            except ValueError as error:
+                out[signal["id"]] = DriverError(str(error))
+        if tags and not self.plc:
+            self.open()
+        try:
+            values = (self._read_slc if self.kind == "slc" else self._read_logix)(list(tags)) if tags else {}
+        except DriverError:
+            self.close()
+            raise
+        for tag, numbers in tags.items():
+            out.update((number, values[tag]) for number in numbers)
+        return out
+
+    # ------------------------------------------------ ControlLogix, CompactLogix, Micro800
+    def _read_logix(self, tags):
+        from pylogix.utils import parse_tag_name
+        out, together = {}, []
+        for tag in tags:
+            # The first read of a tag finds out its type. Micro800 can't answer several tags at once.
+            if self.kind == "micro800" or parse_tag_name(tag)[1] not in self.plc.KnownTags:
+                out[tag] = self._ask(tag)[0]
+            else:
+                together.append(tag)
+        for i in range(0, len(together), 100):
+            part = together[i:i + 100]
+            out.update(zip(part, self._ask(*part)))
+        return out
+
+    def _ask(self, *tags):
+        self.end = time.time() + 5 * self.timeout
+        try:
+            answers = self.plc.Read(list(tags))
+            if len(answers) != len(tags):
+                raise ValueError("answers are missing")
+        except DriverError:
+            raise
+        except Exception as error:  # the library stumbles over a value it doesn't know
+            self._still_there()
+            if len(tags) > 1:
+                return [self._ask(tag)[0] for tag in tags]
+            return [DriverError("The value can't be read: %s" % (str(error) or type(error).__name__))]
+        self._still_there()
+        return [self._result(tag, answer) for tag, answer in zip(tags, answers)]
+
+    def _still_there(self):
+        if not self.plc.conn.SocketConnected:
+            raise DriverError("The controller doesn't answer.")
+
+    def _result(self, tag, answer):
+        from pylogix.utils import parse_tag_name
+        if answer.Status != "Success":
+            if answer.Status in ("Path segment error", "Path destination unknown", "Object does not exist"):
+                return DriverError("The controller has no tag with this name, or its External Access is None. A tag of one program "
+                                   "starts with Program: and the program name.")
+            if answer.Status == "Privilege violation":
+                return DriverError("The controller doesn't allow reading this tag.")
+            return DriverError("The controller can't read this tag: %s. Check the name and, for an array, the number in brackets." % answer.Status)
+        kind = self.plc.KnownTags.get(parse_tag_name(tag)[1], (0, 0))[0]
+        if kind == 0xD3 and self.kind == "micro800":
+            return DriverError("DWORD tags can't be read. Copy the value to a UDINT or DINT tag in the program.")
+        if kind == 0xD3 and not tag.endswith("]"):
+            return DriverError("This is a list of bits. Add the number of one bit in brackets, such as %s[0]." % tag)
+        if kind == 0xA0:
+            return DriverError("This tag has several parts. Add the name of one, such as %s.Speed." % tag)
+        value = answer.Value
+        if not isinstance(value, (bool, int, float)) or value != value or abs(value) == float("inf"):
+            return DriverError("The value isn't a number or on/off.")
+        return float(value)
+
+    # ------------------------------------------------ SLC 500, MicroLogix
+    def _read_slc(self, tags):
+        out = {}
+        for tag in tags:
+            try:
+                answer = self.plc.read(tag)
+            except Exception as error:
+                raise DriverError("The controller doesn't answer, or isn't an SLC 500 or MicroLogix.") from error
+            if answer.error:
+                out[tag] = DriverError("The controller refused this address: %s. Does the data file exist, and is it long enough?" % str(answer.error).rstrip("."))
+            else:
+                value = answer.value
+                good = isinstance(value, (bool, int, float)) and value == value and abs(value) != float("inf")
+                out[tag] = float(value) if good else DriverError("The value isn't a number or on/off.")
+        return out
+
+    def find(self, limit=2000, seconds=45):
+        if self.kind == "slc":
+            return super().find()
+        if not self.plc:
+            self.open()
+        self.end = time.time() + 30
+        try:
+            answer = self.plc.GetTagList()
+            listed, status = answer.Value, answer.Status
+        except Exception:  # often the names have arrived, but not how some structure is built
+            listed, status = None, None
+        if status != "Success" or not self.plc.conn.SocketConnected:
+            listed, layouts = self.plc.TagList, self.plc.UDT
+            self.close()
+            if not listed:
+                raise DriverError("The controller didn't send its list of tags. You can still type the tag names.")
+            self.open()
+            self.plc.UDT = layouts
+        rows = []
+        for tag in listed or []:
+            self._list(tag, tag.TagName, rows, 0)
+        found, end = [], time.time() + seconds
+        for i in range(0, len(rows), 100):
+            part = rows[i:i + 100]
+            for name, kind, _count in part:
+                self.plc.KnownTags.setdefault(re.sub(r"\[0(,0)*\]$", "", name), (kind, self.plc.CIPTypes[kind][0]))
+            values = self._read_logix([r[0] for r in part])
+            for name, kind, count in part:
+                if isinstance(values[name], float):
+                    found.append({"address": name, "path": name.replace(".", " / "), "value": values[name],
+                                  "type": ("On/off" if kind in (0xC1, 0xD3) else "Number") + (", list" if count else "")})
+            if len(found) >= limit or time.time() > end:
+                break
+        return found[:limit]
+
+    def _list(self, tag, name, rows, depth):
+        """Add this tag, or the parts of a structure. Only the first element of an array is listed."""
+        last = tag.TagName.rsplit(".", 1)[-1]
+        if last.startswith(("__", "ZZZZ")) or len(name) > 200:
+            return
+        if tag.Array:
+            name += "[%s]" % ",".join("0" * tag.Array)
+        if tag.Struct:
+            parts = self.plc.UDT.get(tag.DataTypeValue)
+            for part in parts.Fields if parts and depth < 4 else []:
+                self._list(part, name + "." + part.TagName, rows, depth + 1)
+        elif tag.SymbolType in self.plc.CIPTypes and tag.SymbolType not in (0, 0xA0, 0xD0, 0xDA):
+            rows.append((name, tag.SymbolType, tag.Array))
+
+    def close(self):
+        if self.plc:
+            self._drop(self.plc.close if self.kind == "slc" else self.plc.Close)
+        self.plc = None
+
+
 # ---------------------------------------------------------------------------------------------- MQTT
 WORDS = {"true": 1.0, "on": 1.0, "yes": 1.0, "false": 0.0, "off": 0.0, "no": 0.0}
 
@@ -771,7 +1006,7 @@ class Simulator(Driver):
         return out
 
 
-BUILT_IN = {"modbus_tcp": ModbusTcp, "modbus_rtu": ModbusRtu, "opcua": OpcUa, "s7": S7, "mqtt": Mqtt,
+BUILT_IN = {"modbus_tcp": ModbusTcp, "modbus_rtu": ModbusRtu, "opcua": OpcUa, "s7": S7, "mqtt": Mqtt, "ab": AllenBradley,
             "simulator": Simulator}
 
 
